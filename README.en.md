@@ -95,7 +95,7 @@ Quick start (Chinese): [docs/quickstart.md](docs/quickstart.md) · Feature guide
 | Capability | Behavior |
 |---|---|
 | Balance awareness | Queries chat, image, speech, and video accounts separately; currencies, points, and quotas are shown separately, never added or converted |
-| Low-balance state | A change event alerts once. When there is no new event, owner private chat still carries an internal low-balance state, without demanding a recharge reminder every turn |
+| Low-balance state | Below the amount threshold, owner private chat carries the current balance every turn; the first dip and a recovery each alert the bot once; turning off change alerts does not remove the every-turn balance state |
 | Startup cache | The balance snapshot warms in the background after startup and retries on failure; the panel does not stay “not queried” after every restart |
 | Cost estimate | Chat token cost uses the built-in DeepSeek price estimate; media wallets/points and actual invoices are separate; the provider invoice is authoritative |
 | Delivery reliability | Outbox, QQ receipts, read-back checks, and failure explanations; an accepted send API call is not proof of delivery |
@@ -239,7 +239,7 @@ After updating source, **fully restart the DSH backend**. Refreshing the panel d
 
 ### 1.63.0-rc.35
 
-- **Persistent balance awareness**: after the one-time low-balance event is consumed, owner private chat still receives an internal low-balance state; it is no longer only a first-event notice.
+- **Persistent balance awareness**: below the amount threshold, owner private chat carries the current balance every turn; the first dip and a recovery each alert the bot once.
 - **Startup balance warm-up**: the snapshot is loaded in the background after startup with retries; the panel no longer shows “not queried” for a long time after restart.
 - **Separate ledgers**: chat, image, speech, and video are separate; RunningHub points/API wallet are not mixed; unknown billing source is not treated as depleted.
 
