@@ -1,0 +1,11 @@
+QQ 桥接便携版（Windows x64）
+
+使用方法
+1. 在 DeepSeek Harness 中加载本插件。
+2. 打开 QQ 桥接的“账号与连接”，点击“登录 QQ”。
+3. 使用手机 QQ 扫码并在手机上确认。
+
+本包已包含 QQ、SnowCat 4.18.42、WebUI 和运行依赖，不需要另行安装 QQ 或 NapCat，也不依赖 E 盘。
+机器人账号和原有桥接设置已保留；不携带登录状态、二维码、WebUI 令牌、OneBot 令牌或聊天记录。
+首次启动会在 napcat/config 自动生成本机随机配置，QQ 数据保存在插件内的 napcat/data 目录。
+默认本机端口：WebUI 6099，OneBot 3001；如被其他程序占用，需要在连接设置中调整。

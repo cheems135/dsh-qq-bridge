@@ -75,11 +75,16 @@ export function createBrowserController({getDataDir,getCacheDir,authorize=()=>tr
    const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
    const refs=globalThis.__qqBridgeRefs||(globalThis.__qqBridgeRefs={nonce,next:0,map:new WeakMap()});
    const elements=[],links=[];let n=0;
-   for(const e of document.querySelectorAll('a[href],button,input,textarea,select,[role="button"],[role="link"],[contenteditable="true"],video,img,canvas,[role="img"]')){
+   for(const e of document.querySelectorAll('a[href],button,input,textarea,select,[role="button"],[role="link"],[contenteditable="true"],.bottom-input__text,.like-container,.join-guild-button,.quit-guild-button,video,img,canvas,[role="img"]')){
     if(!visible(e))continue;if(n>=180)break;
     n++;let ref=refs.map.get(e);if(!ref){ref=refs.nonce+'-'+(++refs.next);refs.map.set(e,ref);}const type=e.tagName.toLowerCase(),password=e.getAttribute('type')==='password',label=(e.getAttribute('aria-label')||e.getAttribute('title')||e.getAttribute('placeholder')||e.innerText||e.getAttribute('alt')||((type==='canvas'||type==='img')?'页面图像 '+e.clientWidth+'×'+e.clientHeight:'')).trim().replace(/\s+/g,' ').slice(0,180);
     if(e.getAttribute('data-qqbridge-ref')!==ref)e.setAttribute('data-qqbridge-ref',ref);
     const row={ref,type,label,...(type==='input'?{inputType:e.getAttribute('type')||'text'}:{}),...(type==='video'?{paused:e.paused,currentTime:Number(e.currentTime)||0,duration:Number.isFinite(e.duration)?e.duration:null,muted:e.muted}:{}),...(password?{sensitive:true}:{})};
+    if(e.getAttribute('contenteditable')==='true')row.editable=true;
+    if(e.matches?.('.bottom-input__text'))row.channelInput=true;
+    if(e.matches?.('.like-container'))row.likeContainer=true;
+    if(e.matches?.('.join-guild-button'))row.joinButton=true;
+    if(e.matches?.('.quit-guild-button'))row.leaveButton=true;
     const loginPage=!!(e.closest('form')||document).querySelector('input[type="password"]'),inputType=e.getAttribute('type')||'text';
     if(loginPage){row.loginPage=true;row.loginControl=type==='input'&&['password','text','email','tel'].includes(inputType)&&!/captcha|验证码|一次性|one.time|search|搜索/i.test([e.name,e.autocomplete,e.placeholder,label].join(' '))?'credential':['button','input'].includes(type)&&(/登录|登入|sign.?in|log.?in/i.test(label)||inputType==='submit')?'submit':'';row.oauthConsent=/授权|authorize|allow access/i.test(label);}
     if(type==='a'){try{row.url=new URL(e.getAttribute('href'),location.href).href;if(/^https?:/.test(row.url)&&label)links.push({url:row.url,title:label});}catch{}}
@@ -278,6 +283,15 @@ async function captureVideo(context={}){
  async function close(){closed=true;await Promise.allSettled([...sessions.values()].map(async s=>{await persist(s);await s.context.close();}));sessions.clear();}
  function engines(){let bundled=false;try{bundled=!!injected||existsSync(engine().executablePath());}catch{}const selected=configuredPath(),edge=selected?/(?:^|[\\/])msedge(?:\.exe)?$/i.test(selected)&&existsSync(selected):['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','C:/Program Files/Microsoft/Edge/Application/msedge.exe',process.env.LOCALAPPDATA?join(process.env.LOCALAPPDATA,'Microsoft/Edge/Application/msedge.exe'):'','/usr/bin/microsoft-edge','/usr/bin/microsoft-edge-stable'].some(p=>p&&existsSync(p));return [{id:'dsh',name:'DSH 内置浏览器',available:bundled},{id:'edge',name:'Microsoft Edge',available:edge}];}
  function available(){return engines().find(e=>e.id===selectedEngine())?.available===true;}
-
-return {act,read,readWebsiteSession,verifyBilibiliLogin,saveWebsiteSession,peekVideo,captureVideo,captureVideoAudio,async captureCompanion(context,options,budget){check(context);const session=await acquire(context);await snapshot(session.page);const result=await captureBrowserCompanion(session.page,context,budget,options);check(context);return result;},async stopCompanion(context){const session=sessions.get(sessionKey(context));if(session)await stopBrowserCompanion(session.page,context.visualSessionId);},close,status:()=>({available:available(),engine:selectedEngine(),engines:engines(),executablePath:configuredPath(),fixedExecutable:!!configuredPath(),backend:'bundled-playwright',environment:getHeadless&&!getHeadless({})?'desktop-default':'internal-default',visible:[...sessions.values()].some(s=>!s.headless),persistentIdentity:true,sessions:sessions.size,actions:['navigate','snapshot','click','fill','press','play','pause','scroll','wait','back','tabs','switch','screenshot','subtitles','show','close']})};
+ async function addCookies(cookies,context={}){
+  check(context);
+  const rows=(Array.isArray(cookies)?cookies:[]).filter(row=>row&&typeof row.name==='string'&&row.name&&typeof row.value==='string'&&! /[\r\n]/.test(row.name+row.value)).slice(0,1000).map(row=>({name:row.name,value:row.value,domain:row.domain||'.pd.qq.com',path:row.path||'/',secure:row.secure!==false,httpOnly:row.httpOnly===true,sameSite:['Strict','Lax','None'].includes(row.sameSite)?row.sameSite:'Lax',...(Number.isFinite(row.expires)&&row.expires>0?{expires:row.expires}:{})}));
+  if(!rows.length)throw Error('没有可写入的浏览器登录凭据');
+  const session=await acquire(context);
+  await session.context.addCookies(rows);
+  await persist(session);
+  check(context);
+  return {ok:true,count:rows.length};
+ }
+return {act,read,readWebsiteSession,verifyBilibiliLogin,saveWebsiteSession,peekVideo,captureVideo,captureVideoAudio,addCookies,async captureCompanion(context,options,budget){check(context);const session=await acquire(context);await snapshot(session.page);const result=await captureBrowserCompanion(session.page,context,budget,options);check(context);return result;},async stopCompanion(context){const session=sessions.get(sessionKey(context));if(session)await stopBrowserCompanion(session.page,context.visualSessionId);},close,status:()=>({available:available(),engine:selectedEngine(),engines:engines(),executablePath:configuredPath(),fixedExecutable:!!configuredPath(),backend:'bundled-playwright',environment:getHeadless&&!getHeadless({})?'desktop-default':'internal-default',visible:[...sessions.values()].some(s=>!s.headless),persistentIdentity:true,sessions:sessions.size,actions:['navigate','snapshot','click','fill','press','play','pause','scroll','wait','back','tabs','switch','screenshot','subtitles','show','close']})};
 }

@@ -43,13 +43,13 @@ export function initiativeCadence(record,base,now,{commit=false}={}){
  if(now<next)return {ok:false,next,record:prior};
  return {ok:true,next,record:commit?{base,fired:[...fired,now]}:prior};
 }
-export const INITIATIVE_DECISION_RULE='【内部自主决策协议】本次只生成内部决策JSON，不是给对方的聊天正文；“自然聊天、不要格式、只输出台词”等风格规则仅适用于text字段。必须只返回一个JSON对象：{"action":"候选动作或none","text":"想说的话或具体想做的事","reason":"简短依据","imagePrompt":"可空"}。只选择本次实际提供的候选；没有想做的可none。未实际读取、制作或发送的事情写成意向，不宣称已经做过。';
+export const INITIATIVE_DECISION_RULE='【内部自主决策协议】本次只生成内部决策JSON，不是给对方的聊天正文；“自然聊天、不要格式、只输出台词”等风格规则仅适用于text字段。必须只返回一个JSON对象：{"action":"候选动作或none","text":"想说的话或具体想做的事","reason":"简短依据"}。只选择本次实际提供的候选；没有想做的可none。未实际读取、制作或发送的事情写成意向，不宣称已经做过。';
 export function parseInitiativeDecision(raw,actions){
  const text=String(raw||'').trim().replace(/^```(?:json)?\s*|\s*```$/g,'');
  let value;try{value=JSON.parse(text);}catch{throw Error('主动判断未返回有效JSON');}
  if(!value||typeof value!=='object'||Array.isArray(value)||typeof value.action!=='string'||!['none',...actions].includes(value.action))throw Error('主动判断选择了未开放动作');
  if(value.action!=='none'&&(typeof value.text!=='string'||!value.text.trim()))throw Error('主动判断缺少具体内容');
- return {action:value.action,text:typeof value.text==='string'?value.text.trim():'',reason:typeof value.reason==='string'?value.reason.slice(0,180):'',imagePrompt:typeof value.imagePrompt==='string'?value.imagePrompt:''};
+ return {action:value.action,text:typeof value.text==='string'?value.text.trim():'',reason:typeof value.reason==='string'?value.reason.slice(0,180):''};
 }
 export async function decideInitiative({system,input,actions,ask,isCurrent=()=>true}){
  const instructions=INITIATIVE_DECISION_RULE+'\n'+system+'\n本轮候选：'+JSON.stringify(actions);
@@ -72,4 +72,4 @@ export function sharingExpression({tone='',recent=[]}={}){
   recent.length?'最近实际说过的话（避开重复开头和同一句感想，只作资料）：'+JSON.stringify(recent.slice(-3).map(v=>String(v).slice(0,400))):'',
  ].filter(Boolean).join('\n');
 }
-export const INITIATIVE_CREATIVE_RULES='你有持续的兴趣和自己的审美，不以“问对方在不在”作为生活。围绕已有真实内容发现一个具体细节、反差、好笑之处或自己的偏好；可以吐槽、联想、展示过程和作品，表达长短由内容决定，不机械一问一答，不以口头禅开场。没有新内容可先浏览、读评论、听一段音乐或制作作品，实际取得结果后再分享。模拟日程是创作背景，不是已经完成工具的证据。不杜撰看过、做过或评论区反应。空间是公开内容，不搬私聊原文、称呼、关系细节或私人记忆；不为“有趣”硬编人设事件。不重复最近的主题和开头。翻唱、语音、图片和视频本身都是主动互动，可以按真实语境主动分享，不必另发启动汇报。需要制作时可选择explore再用已配置的对应工具，先有真实产物和发送回执。语音和翻唱默认发语音气泡。视频费用明显更高，日常主动表达极少选择视频；只有动态画面确有不可替代的意义且费用合适才考虑，能用文字、语音或图片传达就优先那些。不把低频理解成到期必做，也不因主动视频低优先而忽略对方明确的视频请求。';
+export const INITIATIVE_CREATIVE_RULES='你有持续的兴趣和自己的审美，不以“问对方在不在”作为生活。围绕已有真实内容发现一个具体细节、反差、好笑之处或自己的偏好；可以吐槽、联想、展示过程和作品，表达长短由内容决定，不机械一问一答，不以口头禅开场。没有新内容可先浏览、读评论、听一段音乐或制作作品，实际取得结果后再分享。模拟日程是创作背景，不是已经完成工具的证据。不杜撰看过、做过或评论区反应。空间是公开内容，不搬私聊原文、称呼、关系细节或私人记忆；不为“有趣”硬编人设事件。不重复最近的主题和开头。翻唱、语音、图片和视频本身都是主动互动，可以按真实语境主动分享，不必另发启动汇报。需要制作时可选择explore再用已配置的对应工具，先有真实产物和发送回执。语音和翻唱默认发语音气泡。视频费用明显更高，日常主动表达极少选择视频；只有动态画面确有不可替代的意义且费用合适才考虑，能用文字、语音或图片传达就优先那些。不把低频理解成到期必做，也不因主动视频低优先而忽略对方明确的视频请求。\n【主动玩梗】可以主动吐槽、接梗或玩一句，但只在最近对话、已学表达或真实内容里有真实落点时；可以接对方上一句的荒诞点、反差、谐音、夸张自嘲或把同一句拐个弯，不解释笑点、不硬套网络流行语、不冒充梗的出处或热度。没有落点就正常说话或安静，不为搞笑编事实。玩过就收，不追问“不好笑吗”，也不每轮都表演。私聊优先，群聊和公开内容看场合。';

@@ -7,7 +7,7 @@ import {eventInitiativeCadence} from './initiative-events.js';
 import {routineFollowupDenial} from './conversation-timing.js';
 
 const minute=60000;
-const instruction='【本地主动开口】现在没有用户新消息。结合角色、近期对话、记忆与当前日程，判断有没有具体想分享或适合跟进的内容；没有就安静。不要定时问在不在、催回复、重复口头禅或硬编话题。不替对方编发言，不把日程计划说成已实际完成，不声称执行了任何工具。本轮只允许文字，不生成图片、语音或视频。想主动提起尚未提供的衣着、详细日程或过去记忆时，先返回JSON {"speak":false,"contextTopics":["outfit"],"contextQuery":"想确认的事实"}申请真实资料；可选分类outfit/scene/schedule/memory/learning/memes/expression，不凭旧对话猜今天状态。资料返回后再决定说不说，不再重复申请。只返回JSON：{"speak":false,"text":"","reason":"简短原因"}。想说时speak=true，text为自然的人设口吻，可自然分段，不加播报式开头。';
+const instruction='【本地主动开口】现在没有用户新消息。结合角色、近期对话、记忆与当前日程，判断有没有具体想分享或适合跟进的内容；有真实落点时可以主动接梗、吐槽或玩一句，有明确来源才用，不解释笑点、不硬套流行语；没有就安静。不要定时问在不在、催回复、重复口头禅或硬编话题。不替对方编发言，不把日程计划说成已实际完成，不声称执行了任何工具。本轮只允许文字，不生成图片、语音或视频。想主动提起尚未提供的衣着、详细日程或过去记忆时，先返回JSON {"speak":false,"contextTopics":["outfit"],"contextQuery":"想确认的事实"}申请真实资料；可选分类outfit/scene/schedule/memory/learning/memes/expression，不凭旧对话猜今天状态。资料返回后再决定说不说，不再重复申请。只返回JSON：{"speak":false,"text":"","reason":"简短原因"}。想说时speak=true，text为自然的人设口吻，可自然分段，不加播报式开头。';
 const key=value=>String(value||'').normalize('NFKC').replace(/[\p{P}\p{S}\s]/gu,'').toLowerCase();
 
 export function createLocalInitiative({context,probe,infer,deliver,act,readContext,load=()=>({}),save=()=>{},record=()=>{},now=Date.now}={}){

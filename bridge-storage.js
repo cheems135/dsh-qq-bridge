@@ -332,3 +332,4 @@ export async function storageUsage(src,hostSessions) {
   if(hostSessions)await walk(hostSessions,'host','');
   return {bytes,totalBytes:Object.values(bytes).reduce((a,b)=>a+b,0),freeBytes,skipped,hostBytes,hostSessions,categories};
 }
+

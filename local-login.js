@@ -92,7 +92,7 @@ export async function startDesktopIfNeeded({canStart, transportReady, readStatus
   // account verification or another account's already active login.
   for(let attempt=0;attempt<8;attempt++){
     if(!canStart()||transportReady()||status.qqLoggedIn===true||status.status==='account_mismatch'||status.hasLoginError||['qrcode_scanned','initializing'].includes(status.status))return started;
-    if(status.webuiReachable&&(status.coreReady!==false||hasActiveLoginWindow(status))){await quickLogin();return started;}
+    if(status.webuiReachable&&(status.coreReady!==false||hasActiveLoginWindow(status))){await quickLogin({started});return started;}
     await delay(1000);if(!canStart()||transportReady())return started;
     status=await readStatus();
   }

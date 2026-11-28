@@ -28,7 +28,20 @@ export function segmentsOf(message) {
   return result;
 }
 export function isStickerReactionPart(part) {
-  return part?.type==='mface'||part?.type==='image'&&(Number(part.data?.sub_type)===1||/表情/.test(String(part.data?.summary||'')));
+  if(part?.type==='mface')return true;
+  if(part?.type!=='image')return false;
+  const data=part.data||{};
+  const summary=String(data.summary||'').trim();
+  const subType=Number(data.sub_type);
+  // QQ puts ordinary stickers at sub_type 1 and named/custom ones at 7.
+  if(subType===1||subType===7)return true;
+  if(/表情|动画表情|sticker|emoji|face/i.test(summary))return true;
+  // A bare image with no caption is usually a meme/sticker; ordinary photos
+  // carry [图片] or a caption. Requiring a real filename keeps synthetic
+  // payloads and unknown images from being misclassified as stickers.
+  if(subType===0&&summary===''&&/\.(?:gif|jpg|jpeg|png|webp)$/i.test(String(data.file||'')))return true;
+  // Named stickers such as [菜狗], [对呀] use brackets too; plain photos use [图片].
+  return /^\[[^\]]{1,24}\]$/.test(summary)&&!/^\[(?:图片|照片|截图|文件)\]$/.test(summary);
 }
 export function extractIncoming(message, selfId='') {
   const segments=segmentsOf(message);const texts=[];const cards=[];const replies=[];const forwards=[];const urls=[];

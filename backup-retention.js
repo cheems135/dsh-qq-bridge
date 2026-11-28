@@ -63,3 +63,4 @@ export function rotateSyncCheckpoints(folder) {
     fs.rmdirSync(old.dir);
   }
 }
+

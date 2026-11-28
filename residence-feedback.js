@@ -5,7 +5,7 @@ import path from 'node:path';
 const read=file=>{try{return JSON.parse(readFileSync(file,'utf8'));}catch{return null;}};
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,32);
 const views='图1是你在云上庭院的第一人称外界视野，物品彩色标注只对应图1；图2是你自己的全身正面状态（非镜像），不是另一个人或眼前的物体。纯色背景不是场景。';
-export function createResidenceFeedback({home=process.env.PET_SPACE_UNITY_HOME||path.resolve(process.env.DSH_HOME||'.dsh','pet-space','unity'),bindingHome=process.env.PET_SPACE_HOME||path.resolve(process.env.DSH_HOME||'.dsh','pet-space','bindings'),readJson=read,now=Date.now}={}){
+export function createResidenceFeedback({home=process.env.PET_SPACE_UNITY_HOME||'D:/CodexData/work/云上庭院_Unity互动/本地空间',bindingHome=process.env.PET_SPACE_HOME||'D:/CodexData/work/云上庭院_可换角色互动/本地空间',readJson=read,now=Date.now}={}){
  const records=new Map();
  function snapshot(scope,{vision=false}={}){
   if(!scope?.accountId||!scope.personaId||!scope.key?.startsWith('private:'))return null;

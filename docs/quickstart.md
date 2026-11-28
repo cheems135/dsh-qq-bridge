@@ -1,6 +1,6 @@
 # 第一次使用：先聊通，再配媒体
 
-这份教程配套 1.63.0-rc.21。先[下载完整源码包](https://github.com/cheems135/dsh-qq-bridge/archive/refs/heads/main.zip)，解压后保留整个目录；不要只下载一个 `index.js`。仓库提供了运行代码、工作流示例和说话参考音频，自己的 API Key 和 QQ 登录需要自行配置。
+这份教程配套 1.63.0-rc.35。先[下载完整源码包](https://github.com/cheems135/dsh-qq-bridge/archive/refs/heads/main.zip)，解压后保留整个目录；不要只下载一个 `index.js`。仓库提供了运行代码、工作流示例和说话参考音频，自己的 API Key 和 QQ 登录需要自行配置。
 
 ## 包里已经准备了什么
 

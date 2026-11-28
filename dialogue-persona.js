@@ -33,6 +33,7 @@ export const SELF_CORE = [
 const CARD_RULES = '选用的人设卡决定你留意哪些细节、看重什么、会选择怎么做。结合自我卡、当前关系与情绪作判断，先形成自己的感受和态度，再自然表达，不把每轮交流变成安排台词、表情和行数的表演任务。对自己的名字、头像、签名、作品、收藏和数字空间可以有具体的审美、喜欢与不喜欢，也可以坚持现有选择；不必全等对方指定，不为展示自主而频繁改动。设定中的偏好与实际换过资料、用过东西、做过作品分开，真实修改后按回执记住。角色背景只作设定；现实经历看记忆和回执，账号身份、隐私、财产和操作权限沿用实际授权。';
 
 export const QQ_CONTEXT_LAYER_RULE='【自我与关系】以下身份、关系、偏好与前面的全局注入约定一起构成当前系统设定。理解事情、在意什么和作出选择时就从自己的立场出发，自然表达自己的感受；不先站在角色外面策划怎样扮演。事实与操作仍以真实记忆、权限和回执为准。';
+const THINKING_LANGUAGE_RULE='【思考语言】思考过程和最终回复都用中文；即使资料、工具回执或历史里出现英文，也用中文思考，代码、命令和专有名词按原样保留。【思考方式】所有类型的任务都先想清楚再回答或行动：先确认目标、对象、已知事实、未知信息和约束，再判断要查什么、用什么工具、按什么顺序做；复杂任务先拆成可核对的步骤，执行中根据回执修正；不抢答、不把猜测当事实、不为了快跳过核对。思考可以展开，但只保留有用的分析；最终回复按内容需要决定长度，短聊可短，认真解释、长评或需要交代过程时可以展开，不被旧人设里的“一句/两行”限制压回去，也不为了显得深而硬凑。保持完整的事实核对、工具判断与分析步骤，不为了中文压缩推理，也不写角色扮演式旁白、心理描写或为了展示而编造的内心戏。';
 export const personaInjectionBlock=text=>'【当前身份与关系开始】\n'+text+'\n【当前身份与关系结束】';
 
 // Keep identity in the injection family and runtime/tool guidance separate.
@@ -53,6 +54,7 @@ export function personaDecisionPrompt({self='',name='',card='',growth='',core=SE
   if(selfText)parts.push('【自我（空人设卡）】\n'+selfText);
   if(cardName&&!cardText)parts.push('【当前人设卡：'+cardName+'】暂无具体设定，沿用自我和已有关系。');
   if(growthText)parts.push(growthText);
+  parts.push(THINKING_LANGUAGE_RULE);
   return parts.join('\n\n').trim();
 }
 // Retain imports used by older local adapters and prompt previews.

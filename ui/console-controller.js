@@ -1147,7 +1147,7 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
       out += '<div class="card" data-local-workflow="' + index + '" style="margin:12px 0;background:var(--bg)"><label class="field">名称<input data-wf="name" value="' + esc(item.name || '') + '" maxlength="100"></label>' +
         '<p class="muted">'+({image:'图片工作流',video:'视频工作流',chat:'聊天模型工作流'})[item.kind]+' · '+(item.autoDetection?'已自动识别节点':'可点“重新识别”自动填写')+'</p>';
       if (item.kind === 'image' || item.kind === 'video') out += '<label class="field">LoRA 触发词／固定追加词（可选，每行一条）<textarea data-wf="triggerWords" maxlength="4000" rows="2" placeholder="只填这个工作流确实需要的触发词">'+esc(item.triggerWords||'')+'</textarea></label><p class="muted">随这条工作流保存，生成时补进提示词；模型与 LoRA 文件仍由工作流自身加载。不会据此自动切换工作流，也不需要固定服装或日程。</p>';
-      out += '<div class="btnrow"><button data-local-workflow-inspect="'+index+'">重新识别</button>'+(item.kind==='chat'?'<button data-local-use-chat="'+esc(item.id)+'">用于本地聊天</button>':'')+'</div>'+
+      out += '<div class="btnrow"><button data-local-workflow-inspect="'+index+'">重新识别</button>'+(item.kind==='chat'?'<button data-local-use-chat="'+esc(item.id)+'">用于本地聊天</button>':'')+'</div>'+ 
         '<details><summary>高级：节点映射、文件和等待时间</summary><label class="field">内部 ID<input data-wf="id" value="'+esc(item.id||'')+'"></label>'+
         '<div class="form-two"><label class="field">类型<select data-wf="kind"><option value="image"' + (item.kind === 'image' ? ' selected' : '') + '>图片</option><option value="video"' + (item.kind === 'video' ? ' selected' : '') + '>视频</option><option value="chat"'+(item.kind==='chat'?' selected':'')+'>聊天模型</option></select></label><label class="field">已导入的文件<input data-wf="file" value="' + esc(item.file || '') + '" placeholder="assets/comfyui/...json"></label></div>' +
         '<label class="field">用途备注<textarea data-wf="description" maxlength="800" rows="2" placeholder="例如：日常角色自拍，需要一张人设参考图">' + esc(item.description || '') + '</textarea></label>' +
@@ -1615,13 +1615,13 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
     else if(l.loginPhase==='qq_process_ended'){title='桥接启动的 QQ 进程已退出';description='消息接口仍未连接。请查看本机启动日志或 QQ 窗口提示。';tone='warn';}
     else if(starting){title='正在启动电脑 QQ 桥接';description='等待本机 QQ 服务响应，暂时无需重复启动。';}
     else if(unconfirmed){title='电脑 QQ 启动尚未确认';description='启动已超过一分钟，管理服务和消息接口仍未响应。请查看电脑上 QQ 窗口的提示。';tone='warn';}
-    else if(logged&&connected){title='QQ 与桥接均已连接';description='在消息记录中查看机器人最近收到和发出的消息。';tone='ok';}
+    else if(logged&&connected){title='QQ 与桥接均已连接';description='QQ 空间和腾讯频道复用这次 QQ 登录；频道首次会自动同步，不用再扫频道二维码。';tone='ok';}
     else if(logged){title='QQ 已登录，等待桥接';description='重连 NapCat 后即可使用本机桥接。';}
     else if(l.loginPhase==='account_mismatch'){title='当前机器人账号尚未登录';description=l.error||'请切换到当前配置对应的 QQ 账号。';tone='warn';}
     else if(l.loginPhase==='core_not_ready'){title='QQ 登录服务尚未就绪';description=l.error||'可以重启当前账号的登录服务。';tone='warn';}
     else if(l.loginPhase==='qrcode_scanned'){title='等待手机 QQ 确认';description='二维码已扫描，请在手机 QQ 完成确认。';}
     else if(l.loginPhase==='initializing'){title='本机登录服务正在初始化';description='连接状态更新后会显示在这里。';}
-    else if(l.qqLoggedIn===false){title='等待 QQ 登录';description='可尝试本机已有的登录记录，或使用手机 QQ 扫码。';}
+    else if(l.qqLoggedIn===false){title='等待 QQ 登录';description='可尝试本机已有的登录记录，或使用手机 QQ 扫码；一次 QQ 登录会同时带回空间和频道。';}
     else{title=connected?'桥接已连接，QQ 状态待确认':'等待连接';description='从本机启动登录服务，或扫描已有的 QQ 登录二维码。';}
 
     function button(key){
@@ -1916,7 +1916,7 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
       var group = (data.settings.stickerGroup || {})[name] || '';
       out += '<div class="sticker" style="opacity:' + (off ? '.45' : '1') + '">' +
         '<label style="display:flex;align-items:center;gap:6px;font-size:11px;justify-content:center">' +
-        '<input type="checkbox" data-pick="' + esc(name) + '"' + (pickedStickers[name] ? ' checked' : '') + ' style="width:auto">选择</label>' +
+        '<input type="checkbox" data-pick="' + esc(name) + '"' + (pickedStickers[name] ? ' checked' : '') + '>选择</label>' +
         '<img src="/im-bridge/sticker?name=' + encodeURIComponent(name) + '" alt="' + esc(name) + '">' +
         '<div class="name">' + esc(name) + (group ? ' <span class="tag">' + esc(group) + '</span>' : '') + '</div>' +
         (data.stickerNotes?.[name]?'<div class="muted" style="font-size:11px;padding:6px;line-height:1.5">'+esc(data.stickerNotes[name])+'</div>':'')+
@@ -2165,7 +2165,7 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
     out += '<div class="card"><h2>主动互动设置</h2><details id="autoFallbackHours"'+(data.settings.life?.enabled===false||data.settings.life?.sleep===false?' open':'')+'><summary>备用时段（只在日程作息关闭时生效）</summary><div class="form-two">' +
       '<label class="field">醒着从<input id="autoWakeA" type="number" min="0" max="23" value="' + (c.wakeStart ?? 9) + '"></label>' +
       '<label class="field">到<input id="autoWakeB" type="number" min="1" max="24" value="' + (c.wakeEnd || 23) + '"></label>' +
-      '</div></details><label class="field" style="margin-top:10px">闲多久可主动找人（分钟）<input id="autoIdle" type="number" min="5" max="1440" value="'+Number(c.chatIdleMinutes??30)+'"></label><label class="field">主动私聊最短间隔（分钟，0 为不限）<input id="autoPrivateGap" type="number" min="0" max="1440" value="'+Number(c.privateMinGapMinutes??0)+'"></label><p class="muted">开放工具权限不等于一直在线。设定间隔后，全账号按此频率发送主动私聊，每次最多一条；近期聊天后会留出安静时间。自动签名每天最多尝试一次。正常回复和本人明确要求的操作不受此主动间隔限制，并遵守自己选择的日程休息，也可以旁听或不说话。</p><label class="check-field"><input id="autoExplore" type="checkbox"'+(c.explore!==false?' checked':'')+'>允许按兴趣浏览、学习和创作，再判断是否分享</label><label class="check-field"><input id="autoQzoneImages" type="checkbox"'+(c.qzoneImages!==false?' checked':'')+'>空间动态可配图（她自己选搜图、截图、生成或画作）</label><label class="check-field"><input id="autoQzoneReplies" type="checkbox"'+(c.qzoneReplies===true?' checked':'')+'>允许逛空间时评论与回复（仅针对实际读到的内容）</label><p class="muted">后台检查与实际模型调用分开，各类活动分别计时，不用聊天挤占空间动态。没有新内容可以不做；图片来源由她按内容选择，生成图沿用当前生图设置与人设风格。空间总开关独立控制全部空间专用功能；日程每天仅提醒一次，可放弃，每次主动访问最多尝试一条评论或回复。好友仍须在允许名单内。B站评论另有独立发布开关。</p><button class="primary" id="autoSave" style="margin-top:10px">保存</button></div>';
+      '</div></details><label class="field" style="margin-top:10px">闲多久可主动找人（分钟）<input id="autoIdle" type="number" min="5" max="1440" value="'+Number(c.chatIdleMinutes??30)+'"></label><label class="field">主动私聊最短间隔（分钟，0 为不限）<input id="autoPrivateGap" type="number" min="0" max="1440" value="'+Number(c.privateMinGapMinutes??0)+'"></label><p class="muted">开放工具权限不等于一直在线。设定间隔后，全账号按此频率发送主动私聊，每次最多一条；近期聊天后会留出安静时间。自动签名每天最多尝试一次。正常回复和本人明确要求的操作不受此主动间隔限制，并遵守自己选择的日程休息，也可以旁听或不说话。</p><label class="check-field"><input id="autoExplore" type="checkbox"'+(c.explore!==false?' checked':'')+'>允许按兴趣浏览、学习和创作，再判断是否分享</label><label class="check-field"><input id="autoQzoneImages" type="checkbox"'+(c.qzoneImages!==false?' checked':'')+'>空间动态可配图（她自己选搜图、截图、生成或画作）</label><label class="check-field"><input id="autoQzoneReplies" type="checkbox"'+(c.qzoneReplies===true?' checked':'')+'>允许逛空间时评论与回复（仅针对实际读到的内容）</label><p class="muted">后台检查与实际模型调用分开，各类活动分别计时，不用聊天挤占空间动态。没有新内容可以不做；图片来源由她按内容选择，生成图沿用当前生图设置与人设风格。空间总开关独立控制全部空间专用功能；日程每天仅提醒一次，可放弃，每次主动访问最多尝试一条评论或回复。好友仍须在允许名单内；好友空间查看开关在空间页。B站评论另有独立发布开关。</p><button class="primary" id="autoSave" style="margin-top:10px">保存</button></div>';
 
     out += proactiveCards();
     out+='<div class="card"><h2>能力是否可用</h2>'+(featureData?.capabilityHealth||[]).map(x=>'<div class="row"><span><b>'+esc(x.label)+'</b><small class="muted" style="display:block">'+esc(x.reason)+'</small></span><span class="tag">'+esc(({ready:'可用',setup:'待配置',disabled:'已关闭'})[x.state]||x.state)+'</span></div>').join('')+'</div>';
@@ -2805,32 +2805,33 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
   var qzonePanel=null,qzoneHealthTimer=null;
   function qzoneStateLabel(connection){return ({disabled:'空间已关闭',offline:'等待 QQ 连接',unverified:'等待验证',checking:'正在验证',ready:'只读验证通过',auth_required:'需要登录或验证',unavailable:'暂时无法确认',throttled:'稍后再检查',unsupported:'接口暂不可用'})[connection?.state]||'尚未检查';}
   function qzoneConnectionCard(connection){return '<div class="card"><h2>QQ 与空间登录</h2><p class="muted">共用这台设备的 QQ 登录凭据。QQ 上线或重连后自动检查空间，空闲时维护；空间异常时 QQ 聊天仍可正常使用。</p><div class="row"><span>QQ 桥接</span><span id="qzoneQqState" class="tag">'+(connection?.qqConnected?'已连接':'未连接')+'</span></div><div class="row"><span>空间登录</span><span id="qzoneAuthState" class="tag">'+esc(qzoneStateLabel(connection))+'</span></div><p id="qzoneAuthNote" class="muted" role="status">'+esc(connection?.reason||'正在读取空间状态')+'</p><p id="qzoneAuthTime" class="muted"></p><button id="qzoneCheck">检查并更新登录</button><p class="muted">只读取自己的空间验证登录，不会发动态或评论。发布权限与结果以实际回执为准；平台要求扫码或验证码时仍需本人完成。</p></div>';}
-  function viewQzone(){return '<div class="card"><h2>QQ空间总开关</h2><label class="check-field"><input id="qzoneEnabled" type="checkbox" '+(data.settings?.qzoneAccess?.enabled===true?'checked':'')+'>开启空间功能</label><p class="muted">默认关闭。关闭后，空间专用接口不再浏览、维护登录、上传配图、发动态或评论，也不做后台读回核对；QQ聊天不受影响。开启后，日程每天只提醒她一次想不想逛逛或发布，选择不做也不补提醒，不把提醒当成任务；每次主动访问最多尝试一条评论或回复。不要求你每天手动确认。通用浏览器和手机操作不是网站隔离沙箱。</p><p id="qzoneSwitchNote" class="muted" role="status"></p></div>'+qzoneConnectionCard(data.status?.qzone)+'<div class="card"><h2>空间动态与评论</h2><p class="muted">这里只显示实际提交与回执。平台接收不代表已核实公开可见；结果未知时不会自动重发。她可自行选搜索图、截图、生成图或画作；生成图沿用角色风格与生图逻辑，来源和文件见调用记录。</p><button id="qzoneRefresh">刷新发布记录</button><div id="qzoneEntries"></div></div><div class="card"><h2>读取动态评论</h2><label class="field">动态作者 QQ<input id="qzoneOwner" inputmode="numeric"></label><label class="field">动态 ID<input id="qzoneTid"></label><button id="qzoneComments">读取实际评论</button><div id="qzoneCommentsList"></div><p id="qzoneReplyTarget" class="muted"></p><label class="field">完整回复<textarea id="qzoneReplyText" rows="3" maxlength="600"></textarea></label><button id="qzoneReply" class="primary" disabled>发布上面这条回复</button><p id="qzoneNotice" role="status"></p></div>';}
+  function viewQzone(){return '<div class="card"><h2>QQ空间总开关</h2><label class="check-field"><input id="qzoneEnabled" type="checkbox" '+(data.settings?.qzoneAccess?.enabled===true?'checked':'')+'>开启空间功能</label><p class="muted">默认关闭。关闭后，空间专用接口不再浏览、维护登录、上传配图、发动态或评论，也不做后台读回核对；QQ聊天不受影响。开启后，日程每天只提醒她一次想不想逛逛或发布，选择不做也不补提醒，不把提醒当成任务；每次主动访问最多尝试一条评论或回复。不要求你每天手动确认。通用浏览器和手机操作不是网站隔离沙箱。</p><p id="qzoneSwitchNote" class="muted" role="status"></p></div>'+'<div class="card"><h2>好友空间</h2><label class="check-field"><input id="qzoneFriends" type="checkbox" '+(data.status?.autonomy?.config?.qzoneFriends!==false?'checked':'')+'>允许她查看好友空间（是否评论由她判断）</label><p class="muted">这是给她的可选能力，不是任务。关闭后只能看自己的空间；开启后也只列出允许名单里的真实好友，不会凭 QQ 号猜人或访问陌生人。浏览不等于必须评论；评论和回复仍受“主动互动”页的独立开关控制。</p><p id="qzoneFriendsNote" class="muted" role="status">'+(data.status?.autonomy?.config?.qzoneFriends!==false?'当前开启：可以查看允许好友的空间。':'当前关闭：只能查看自己的空间。')+'</p></div>'+qzoneConnectionCard(data.status?.qzone)+'<div class="card"><h2>空间动态与评论</h2><p class="muted">这里只显示实际提交与回执。平台接收不代表已核实公开可见；结果未知时不会自动重发。她可自行选搜索图、截图、生成图或画作；生成图沿用角色风格与生图逻辑，来源和文件见调用记录。</p><button id="qzoneRefresh">刷新发布记录</button><div id="qzoneEntries"></div></div><div class="card"><h2>读取动态评论</h2><label class="field">动态作者 QQ<input id="qzoneOwner" inputmode="numeric"></label><label class="field">动态 ID<input id="qzoneTid"></label><button id="qzoneComments">读取实际评论</button><div id="qzoneCommentsList"></div><p id="qzoneReplyTarget" class="muted"></p><label class="field">完整回复<textarea id="qzoneReplyText" rows="3" maxlength="600"></textarea></label><button id="qzoneReply" class="primary" disabled>发布上面这条回复</button><p id="qzoneNotice" role="status"></p></div>';}
   function bindQzone(){if(!$('qzoneRefresh'))return;var target=null,root=$('qzoneQqState'),checking=false;if(typeof data.settings?.qzoneAccess?.enabled!=='boolean'){$('qzoneEnabled').disabled=true;$('qzoneSwitchNote').textContent='后台尚未加载新版，请先重启DSH；旧版没有空间总开关。';}
     function active(){return root?.isConnected;}
+    var friendsBox=$('qzoneFriends');
+    if(friendsBox){friendsBox.onchange=async function(){var enabled=this.checked;this.disabled=true;try{await api('POST','/im-bridge/settings',{autonomy:{qzoneFriends:enabled}});data.status.autonomy=data.status.autonomy||{};data.status.autonomy.config=data.status.autonomy.config||{};data.status.autonomy.config.qzoneFriends=enabled;$('qzoneFriendsNote').textContent=enabled?'已开启：她可以按兴趣查看允许好友的空间；是否接话由她判断。':'已关闭：她只能查看自己的空间，不能读取或评论好友空间。';}catch(error){this.checked=!enabled;$('qzoneFriendsNote').textContent='未保存：'+error.message;}finally{if(active())this.disabled=false;}};}
     $('qzoneEnabled').onchange=async function(){var enabled=this.checked;this.disabled=true;try{await api('POST','/im-bridge/settings',{qzoneAccess:{enabled:enabled}});data.settings.qzoneAccess={enabled:enabled};$('qzoneSwitchNote').textContent=enabled?'空间已开启；日程每天只提醒一次。':'空间已关闭，已停止空间专用任务和登录维护。';await $('qzoneRefresh').onclick();}catch(error){this.checked=!enabled;$('qzoneSwitchNote').textContent='未保存：'+error.message;}finally{this.disabled=false;}};
     function paint(connection){if(!active()||!connection)return;var off=connection.enabled!==true;$('qzoneCheck').disabled=off;$('qzoneComments').disabled=off;if(off)$('qzoneReply').disabled=true;$('qzoneQqState').textContent=connection.qqConnected?'已连接':'未连接';$('qzoneAuthState').textContent=qzoneStateLabel(connection);$('qzoneAuthState').dataset.state=connection.state||'unverified';$('qzoneAuthNote').textContent=connection.reason||'';$('qzoneAuthTime').textContent=(connection.checkedAt?'最近检查：'+new Date(connection.checkedAt).toLocaleString():'尚未完成只读检查')+(connection.nextCheckAt>Date.now()?' · 下次检查不早于 '+new Date(connection.nextCheckAt).toLocaleTimeString():'');}
     async function run(action,extra){if(!active())return null;try{var value=await api('POST','/im-bridge/features/qzone',Object.assign({action:action,uin:$('qzoneOwner').value,tid:$('qzoneTid').value},extra||{}));if(active()){paint(value.connection);if(action!=='status')$('qzoneNotice').textContent=value.coverage||'已读取';}return value;}catch(e){if(active())$('qzoneNotice').textContent=e.message;throw e;}}
     $('qzoneCheck').onclick=async function(){if(checking)return;checking=true;this.disabled=true;try{await run('check-session');}catch{}finally{checking=false;if(active())$('qzoneCheck').disabled=false;}};
-    $('qzoneRefresh').onclick=async function(){try{qzonePanel=await run('status');if(!active()||!qzonePanel)return;$('qzoneEntries').replaceChildren();(qzonePanel.entries||[]).forEach(function(row){var article=document.createElement('article'),p=document.createElement('p'),button=document.createElement('button');p.textContent=row.text+' · '+(row.verification?.state==='observed'?'已读回核对':row.status==='accepted'?'平台已接收，待核对':row.status)+' · 配图 '+Number(row.imageCount||0)+' 张';article.append(p);if(row.verification){var check=document.createElement('p');check.className='muted';check.textContent=row.verification.reason+'；对方接收/已读未知';article.append(check);}if(['accepted','unknown'].includes(row.status)){var verify=document.createElement('button');verify.textContent='核对发布结果';verify.onclick=async function(){verify.disabled=true;try{await run('verify',{id:row.id});await $('qzoneRefresh').onclick();}finally{verify.disabled=false;}};article.append(verify);}if(row.itemId&&row.kind==='publish'){button.textContent='读取这条动态的评论';button.onclick=function(){$('qzoneOwner').value=row.owner||'';$('qzoneTid').value=row.itemId;$('qzoneComments').click();};article.append(button);}$('qzoneEntries').append(article);});}catch{}};
-    $('qzoneComments').onclick=async function(){target=null;$('qzoneReply').disabled=true;try{var result=await run('comments');if(!active()||!result)return;$('qzoneCommentsList').replaceChildren();(result.comments||[]).forEach(function(comment){var p=document.createElement('p'),button=document.createElement('button');p.textContent=(comment.name||comment.uin)+'：'+comment.text;button.textContent='回复';button.onclick=function(){target=comment;$('qzoneReplyTarget').textContent='回复 '+(comment.name||comment.uin)+'：'+comment.text;$('qzoneReply').disabled=false;};p.append(button);$('qzoneCommentsList').append(p);});}catch{}};
+    $('qzoneRefresh').onclick=async function(){try{qzonePanel=await run('status');if(!active()||!qzonePanel)return;$('qzoneEntries').replaceChildren();(qzonePanel.entries||[]).forEach(function(row){var article=document.createElement('article'),p=document.createElement('p'),button=document.createElement('button');var kindLabel=row.kind==='reply'?'回复':row.kind==='comment'?'评论':'动态';p.textContent='['+kindLabel+'] '+row.text+' · '+(row.verification?.state==='observed'?'已读回核对':row.status==='accepted'?'平台已接收，待核对':row.status)+' · 配图 '+Number(row.imageCount||0)+' 张';article.append(p);if(row.verification){var check=document.createElement('p');check.className='muted';check.textContent=row.verification.reason+'；对方接收/已读未知';article.append(check);}if(['accepted','unknown'].includes(row.status)){var verify=document.createElement('button');verify.textContent='核对发布结果';verify.onclick=async function(){verify.disabled=true;try{await run('verify',{id:row.id});await $('qzoneRefresh').onclick();}finally{verify.disabled=false;}};article.append(verify);}if(row.itemId&&row.kind==='publish'){button.textContent='读取这条动态的评论';button.onclick=function(){$('qzoneOwner').value=row.owner||'';$('qzoneTid').value=row.itemId;$('qzoneComments').click();};article.append(button);}$('qzoneEntries').append(article);});}catch{}};
+    $('qzoneComments').onclick=async function(){target=null;$('qzoneReply').disabled=true;try{var result=await run('comments');if(!active()||!result)return;$('qzoneCommentsList').replaceChildren();(result.comments||[]).forEach(function(comment){var p=document.createElement('p'),button=document.createElement('button');var prefix=comment.depth===1?'↳ 回复 '+(comment.parentUin?('尾号'+String(comment.parentUin).slice(-4)):'原评论')+' · ':'';p.textContent=prefix+(comment.name||comment.uin)+'：'+comment.text;button.textContent='回复';button.onclick=function(){target=comment;$('qzoneReplyTarget').textContent='回复 '+(comment.name||comment.uin)+'：'+comment.text;$('qzoneReply').disabled=false;};p.append(button);$('qzoneCommentsList').append(p);});}catch{}};
     $('qzoneReply').onclick=async function(){if(!target)return;var button=this;button.disabled=true;try{await run('reply',{text:$('qzoneReplyText').value,uin:target.owner,tid:target.tid,commentId:target.id,commentUin:target.uin,confirm:true});target=null;}catch{}finally{if(active())button.disabled=!target;}};
     void $('qzoneRefresh').onclick();qzoneHealthTimer=setInterval(function(){if(active()&&!document.hidden)void $('qzoneRefresh').onclick();},15000);
   }
   function viewThoughts() {
     var t = thoughts || { timeline: [] };
     var items = t.timeline || [];
-    var out = viewSoulState()+learningMarkup(false)+'<div class="card"><div class="row"><span><b>自主行为与回复复盘</b><br><span class="muted">状态：' + esc(t.mood || '平静') +
+    var out = viewSoulState()+learningMarkup(false)+'<div class="card"><div class="row"><span><b>自主行为与想法记录</b><br><span class="muted">状态：' + esc(t.mood || '平静') +
       ' · 自主模式' + (t.enabled ? '开着' : '关着') + '</span></span>' +
       '<button class="small" id="thTick">现在想一次</button>' +
 
-      '<button class="small" id="autoSim">预览一天的决策（不执行）</button>' +
-      '<button class="small" id="thReflect">' + ((data.settings.autonomy && data.settings.autonomy.reflect === false) ? '复盘：关' : '复盘：开') + '</button></div>' +
-      '<div class="muted" style="margin-top:6px">已有情绪或作品分析时顺带保留复盘记录，不为记录额外调用模型。关闭记录不影响情绪评估和作品学习。</div>' +
+      '<button class="small" id="autoSim">预览一天的决策（不执行）</button></div>' +
+      '<div class="muted" style="margin-top:6px">只显示模型真实返回的思考；英文原文会在后台忠实翻译为中文，不改写成人设表演；不生成事后复盘或角色扮演式内心戏。情绪评估和作品学习单独记录。</div>' +
       '<div class="muted" style="margin-top:6px">今天：签名 ' + ((t.counts && t.counts.signature) || 0) +
       ' · 空间 ' + ((t.counts && t.counts.qzone) || 0) + ' · 找人 ' + ((t.counts && t.counts.chats) || 0) + '</div></div>';
 
-    out += '<div class="card"><h2>复盘与行为记录</h2>';
+    out += '<div class="card"><h2>想法与行为记录</h2>';
     if (!items.length) out += '<div class="empty">还没有记录。点上面的「现在想一次」，或者等她自己动。</div>';
     items.forEach(function (item) {
       var when = new Date(item.at).toLocaleString();
@@ -2841,7 +2842,7 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
           (item.reason ? '<div class="muted" style="margin-top:4px">为什么：' + esc(item.reason) + '</div>' : '') +
           (item.target ? '<div class="muted">对象：' + esc(item.target) + '</div>' : '') + '</div>';
       } else {
-        out += '<div class="msg" style="margin-bottom:8px"><div class="meta"><span>回复记录</span><span>' + esc(when) + '</span></div>' +
+        out += '<div class="msg" style="margin-bottom:8px"><div class="meta"><span>' + (item.translated ? '思考（中文译文）' : '思考') + '</span><span>' + esc(when) + '</span></div>' +
           '<div class="body" style="white-space:pre-wrap">' + esc(String(item.text || '')) + '</div>' +
           (item.reply ? '<div class="muted" style="margin-top:6px">据此说：' + esc(String(item.reply).split(/\r\n?|\n/).filter(line=>line.trim()).join(' / ').slice(0, 90)) + '</div>' : '') +
           '</div>';
@@ -2863,8 +2864,15 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
       var selected = currentLevel === level[0];
       return '<button type="button" class="model-level" data-iq="'+level[0]+'" aria-pressed="'+selected+'"'+(selected?' disabled':'')+'><b>'+level[1]+'</b><span>'+level[2]+'</span></button>';
     }).join('');
+    var boostRaw = data.settings && data.settings.media ? data.settings.media.boostEffort : true;
+    var boostValue = (boostRaw === false || boostRaw === 'off' || boostRaw === 'eco') ? 'off'
+      : boostRaw === 'max' ? 'max'
+      : (boostRaw === 'standard' || boostRaw === 'low' || boostRaw === true || boostRaw === undefined) ? 'standard' : 'high';
+    var boostOptions = [['off','关闭'],['standard','标准'],['high','高'],['max','最高']].map(function (level) {
+      return '<option value="'+level[0]+'"'+(boostValue===level[0]?' selected':'')+'>'+level[1]+'</option>';
+    }).join('');
     var budgetSummary = budget
-      ? '系统 '+Number(budget.systemChars||0).toLocaleString()+' 字 · 动态 '+Number(budget.contentChars||0).toLocaleString()+' 字 · 去重前 '+Number(budget.rawContentChars||0).toLocaleString()+' 字'
+      ? '系统 '+Number(budget.systemChars||0).toLocaleString()+' 字 · 运行上下文 '+Number(budget.contextChars||0).toLocaleString()+' 字 · 本轮消息 '+Number(budget.contentChars||0).toLocaleString()+' 字 · 去重前 '+Number(budget.rawContentChars||0).toLocaleString()+' 字'
       : '暂无本轮输入用量';
     return '<div class="model-workspace">'+
       '<section class="model-current"><div class="model-mark">'+icon('settings')+'</div><div><span>当前生效模型</span><strong id="modelCur"></strong></div></section>'+
@@ -2875,6 +2883,8 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
       '<section class="card model-thinking"><h2>思考深度</h2>'+
       '<div class="model-levels" role="group" aria-label="思考深度">'+options+'</div>'+
       '<p class="muted">切换会结束当前会话，下一条消息将使用新档位。</p><div class="muted" role="status" id="iqHint"></div>'+
+      '<label class="field">媒体轮思考强度<select id="mediaBoost">'+boostOptions+'</select><small class="muted">只在本轮带图片、语音、链接或视频时临时使用，回答后恢复上面的全局档位。选“关闭”就不额外抬高。</small></label>'+
+      '<button id="mediaBoostSave">保存媒体强度</button>'+
       '<details class="model-budget"><summary>本轮输入用量</summary><p class="muted" id="ibHint">'+budgetSummary+'。较长的临时提示只保留最近两轮。</p></details></section></div>'+
       viewSearchCard()+'</div>';
   }
@@ -2925,6 +2935,7 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
       '<label class="check-field"><input id="rlAdult" type="checkbox"'+(r.adultMode===true?' checked':'')+'>成人向私密表达（仅号主私聊、双方明确自愿；默认关闭）</label>' +
       '<div class="muted" style="margin-top:10px">安全限制（可选）</div>' +
       '<label class="check-field"><input id="rlPay" type="checkbox"'+(rs.payment!==false?' checked':'')+'>允许支付 / 下单（仍需本地面板配置金额与验证）</label>' +
+      '<label class="check-field"><input id="rlPayNoConfirm" type="checkbox"'+(rs.paymentNoConfirm===true?' checked':'')+'>付款免确认（仅号主私聊；不再逐次询问；仍核对商家、金额、币种，并受额度、密码和平台验证限制）</label>' +
       '<label class="check-field"><input id="rlPhone" type="checkbox"'+(rs.phone!==false?' checked':'')+'>允许手机自动化（Pilot / 学习 / 工具）</label>' +
       '<label class="check-field"><input id="rlPrivacy" type="checkbox"'+(rs.privacy!==false?' checked':'')+'>隐私保护：不把私聊、地址、账号带进群聊或外部</label>' +
       '<label class="check-field"><input id="rlCoercion" type="checkbox"'+(rs.coercion!==false?' checked':'')+'>禁止情感胁迫、自伤威胁和金钱压力</label>' +
@@ -2933,7 +2944,7 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
     return out;
   }
   function bindCompanion(){
-    if($('rlSave'))$('rlSave').onclick=async function(){var button=this;button.disabled=true;try{if($('rlAdult').checked&&data.settings.realism?.adultMode!==true&&!await askConfirm('成人向私密表达仅限号主私聊、双方自愿的成年人角色扮演；不涉及未成年人、真实他人、非自愿或违法内容。确认开启？'))return;await api('POST','/im-bridge/settings',{realism:{enabled:$('rlEnabled').checked,naturalEvidence:$('rlNaturalMedia').checked,strictMedia:$('rlStrictMedia').checked,...optionalSetting('rlUnlimited','unlimitedProactive','checked'),adultMode:$('rlAdult').checked,safety:{payment:$('rlPay').checked,...optionalSetting('rlPhone','phone','checked'),privacy:$('rlPrivacy').checked,coercion:$('rlCoercion').checked}}});await load();toast('拟真设置已保存，下一轮生效');}catch(error){toast('保存失败：'+error.message);}finally{if(button.isConnected)button.disabled=false;}};
+    if($('rlSave'))$('rlSave').onclick=async function(){var button=this;button.disabled=true;try{if($('rlAdult').checked&&data.settings.realism?.adultMode!==true&&!await askConfirm('成人向私密表达仅限号主私聊、双方自愿的成年人角色扮演；不涉及未成年人、真实他人、非自愿或违法内容。确认开启？'))return;await api('POST','/im-bridge/settings',{realism:{enabled:$('rlEnabled').checked,naturalEvidence:$('rlNaturalMedia').checked,strictMedia:$('rlStrictMedia').checked,...optionalSetting('rlUnlimited','unlimitedProactive','checked'),adultMode:$('rlAdult').checked,safety:{payment:$('rlPay').checked,paymentNoConfirm:$('rlPayNoConfirm').checked,...optionalSetting('rlPhone','phone','checked'),privacy:$('rlPrivacy').checked,coercion:$('rlCoercion').checked}}});await load();toast('拟真设置已保存，下一轮生效');}catch(error){toast('保存失败：'+error.message);}finally{if(button.isConnected)button.disabled=false;}};
     if($('careSave'))$('careSave').onclick=async function(){if(featureData?.expressionRevision!=='20261025-expression-v1')return toast('请完整退出并重新打开DSH后再保存表达设置');var button=this;button.disabled=true;try{await api('POST','/im-bridge/settings',{companion:{enabled:$('careEnabled').checked,continuity:$('careContinuity').checked,respectPauses:$('carePauses').checked,waitMode:$('careWait').value,...optionalSetting('careExpression','expressionMode','value'),...optionalSetting('careCasual','casualInitiative','checked'),...optionalSetting('careBubbles','maxBubbles','number'),...optionalSetting('careChars','maxReplyChars','number'),allowRepetition:$('careRepeat').checked}});await load();toast('相处方式已保存，下一轮生效');}catch(error){toast('保存失败：'+error.message);}finally{if(button.isConnected)button.disabled=false;}};
   }
 
@@ -2946,7 +2957,7 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
     var cal=featureData.calendar,scopes=(cal.scopes||[]).filter(s=>s.meta.kind==='life');if(!scopes.some(s=>s.meta.personaId===lifePersona))lifePersona=scopes[0]?.meta.personaId||data.settings.activePersonaId||'whale';
     var scope=scopes.filter(s=>s.meta.personaId===lifePersona)[0],days=Object.entries(scope?.plans||{}).sort((a,b)=>b[0].localeCompare(a[0]));
     var c=data.settings.life||{},e=featureData.lifeExecution||{},statuses={planned:'计划中',queued:'等待执行',running:'正在执行',participating:'群参与中',ended:'群参与已结束',waiting_user:'等你决定',completed:'已完成',failed:'未能完成',unsupported:'已跳过实体活动',sleeping:'睡眠',resting:'醒着休息',expired:'时段已结束',budget:'今日任务额度已用完',interrupted:'已中断，不重放',incomplete:'未确认真实结果',cancelled:'已取消',paused:'进度已保存',needs_reconcile:'需要核对上次结果',user_request:'正在按你的请求安排'};
-    var out='<div class="card"><div class="section-heading"><h2>人生与实际行动</h2><span class="tag">上海时间</span></div><p class="muted">日程安排真实数字日常和离线休息。画画会生成作品；浏览须进入具体内容。她是没有实体的数字角色：吃饭、洗澡、出行等实体活动跳过；QQ交流、听歌、浏览、创作和其他数字目标由DSH选择工具完成。等待事项和已保存进度继续保留；恢复前先观察，未知发送结果不重放；分享由她选择，联系人仍受允许名单约束。</p><div class="form-two"><label class="check-field"><input type="checkbox" id="lifeEnabled"'+(c.enabled!==false?' checked':'')+'>启用人生安排</label><label class="check-field"><input type="checkbox" id="lifeExecute"'+(c.execute!==false?' checked':'')+'>执行可做的数字活动</label><label class="check-field"><input type="checkbox" id="lifeSleep"'+(c.sleep!==false?' checked':'')+'>日程休息时过滤普通消息，当前明确请求可唤醒</label><label class="field">每日实际任务上限（0 为不限）<input id="lifeBudget" type="number" min="0" max="99" value="'+Number(c.maxTasksPerDay??8)+'"></label><label class="field">新日程前休息（分钟，0 为不限）<input id="lifeMinGap" type="number" min="0" max="1440" value="'+Number(c.minGapMinutes??0)+'"></label></div><p class="muted">实际任务可能调用已有付费接口；上限只控制日程任务，不限制聊天句数。普通允许对象的QQ交流可自主决定；仅实际付款需要逐次确认；B站评论遵守独立发布开关。</p><div class="btnrow"><button class="primary" id="lifeSave">保存人生设置</button><button id="lifeRun">检查当前任务</button></div><label class="field">查看角色<select id="lifePersona">'+scopes.map(s=>'<option value="'+esc(s.meta.personaId)+'"'+(s.meta.personaId===lifePersona?' selected':'')+'>'+esc(personaLabel(s.meta.personaId))+'</option>').join('')+'</select></label><button class="small" id="lifePlan"'+(c.enabled===false?' disabled':'')+'>补齐当前时段</button><p class="muted">已有日程保持连续；后续时段根据真实可用能力安排。当前：'+esc(e.scene?.activity||'尚无当前日程')+' · '+esc(e.sleeping?'睡眠中':'醒着')+'</p>';
+    var out='<div class="card"><div class="section-heading"><h2>人生与实际行动</h2><span class="tag">上海时间</span></div><p class="muted">日程安排真实数字日常和离线休息。画画会生成作品；浏览须进入具体内容。她是没有实体的数字角色：吃饭、洗澡、出行等实体活动跳过；QQ交流、听歌、浏览、创作和其他数字目标由DSH选择工具完成。等待事项和已保存进度继续保留；恢复前先观察，未知发送结果不重放；分享由她选择，联系人仍受允许名单约束。普通聊天不会取消正在执行的日程任务；明确请求、/stop 或关闭实际任务才会暂停。</p><div class="form-two"><label class="check-field"><input type="checkbox" id="lifeEnabled"'+(c.enabled!==false?' checked':'')+'>启用人生安排</label><label class="check-field"><input type="checkbox" id="lifeExecute"'+(c.execute!==false?' checked':'')+'>执行可做的数字活动</label><label class="check-field"><input type="checkbox" id="lifeSleep"'+(c.sleep!==false?' checked':'')+'>日程休息时过滤普通消息，当前明确请求可唤醒</label><label class="field">每日实际任务上限（0 为不限）<input id="lifeBudget" type="number" min="0" max="99" value="'+Number(c.maxTasksPerDay??8)+'"></label><label class="field">新日程前休息（分钟，0 为不限）<input id="lifeMinGap" type="number" min="0" max="1440" value="'+Number(c.minGapMinutes??0)+'"></label></div><p class="muted">实际任务可能调用已有付费接口；上限只控制日程任务，不限制聊天句数。普通允许对象的QQ交流可自主决定；仅实际付款需要逐次确认；B站评论遵守独立发布开关。</p><div class="btnrow"><button class="primary" id="lifeSave">保存人生设置</button><button id="lifeRun">检查当前任务</button></div><label class="field">查看角色<select id="lifePersona">'+scopes.map(s=>'<option value="'+esc(s.meta.personaId)+'"'+(s.meta.personaId===lifePersona?' selected':'')+'>'+esc(personaLabel(s.meta.personaId))+'</option>').join('')+'</select></label><button class="small" id="lifePlan"'+(c.enabled===false?' disabled':'')+'>补齐当前时段</button><p class="muted">已有日程保持连续；后续时段根据真实可用能力安排。当前：'+esc(e.scene?.activity||'尚无当前日程')+' · '+esc(e.sleeping?'睡眠中':'醒着')+'</p>';
     if(e.pending){out+='<div class="notice"><b>需要你决定</b><p>'+esc(e.pending.question.question)+'</p><details><summary>具体操作与目标</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(JSON.stringify(e.pending.question.details||{},null,2))+'</pre></details><label class="field">补充意见<input id="lifeAnswerText" maxlength="1000" placeholder="例如：同意这笔付款；或先不要买"></label><div class="btnrow"><button data-life-answer="同意" data-life-q="'+esc(e.pending.question.id)+'">同意这件事</button><button data-life-answer="拒绝" data-life-q="'+esc(e.pending.question.id)+'">拒绝</button></div><p class="muted">也可在本人 QQ 私聊中回复“同意”或“拒绝”。决定只适用于这个问题。</p></div>';}
     out+='<details><summary>最近执行记录</summary>'+(e.jobs||[]).slice(0,12).map(j=>'<div class="msg"><b>'+esc(j.scene?.activity||j.kind)+'</b> · '+esc(statuses[j.status]||j.status)+'<p>'+esc(j.note||j.reason||'')+'</p>'+(j.evidence||[]).filter(x=>x.ok&&x.substantive).map(x=>'<div class="muted">'+esc(x.coverage||x.kind)+(x.file?' · 作品：'+esc(x.file):'')+(x.url?' · '+esc(x.url):'')+'</div>').join('')+'</div>').join('')+'</details>';
     if(scope?.status&&['failed','pending','running'].includes(scope.status.state))out+='<div class="notice" role="status">'+esc(({failed:'未完成：',pending:'等待处理：',running:'正在处理：'})[scope.status.state])+esc(scope.status.reason||(scope.status.state==='running'?'正在规划或整理，原有日程保留。':'日程待补处理，原有记录保留。'))+(scope.status.errorDetail?'<details><summary>具体原因</summary><p style="overflow-wrap:anywhere">'+esc(scope.status.errorDetail)+'</p></details>':'')+'</div>';
@@ -3251,7 +3262,7 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
     }
   }
 
-
+  
 
   function refreshDiag() {
     var line = $('loginDiag');
@@ -4164,13 +4175,6 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
         }
       };
     }
-    if ((el = $('thReflect'))) el.onclick = async function () {
-      var el = this; // 捕获当次元素
-      var on = !!(data.settings.autonomy && data.settings.autonomy.reflect === false);
-      api('POST', '/im-bridge/settings', { autonomy: { reflect: on } })
-        .then(function () { toast(on ? '已开启复盘' : '已关闭复盘'); load(); })
-        .catch(function (e) { toast('失败：' + e.message); });
-    };
     if ((el = $('autoSim'))) el.onclick = async function () {
       var btn = this;
       btn.disabled = true;
@@ -4277,6 +4281,12 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
         .then(function () { toast('已恢复默认'); load(); })
         .catch(function (e) { toast('失败：' + e.message); });
     };
+    if ((el = $('mediaBoostSave'))) el.onclick = async function () {
+      var el = this;
+      api('POST', '/im-bridge/settings', { media: { boostEffort: $('mediaBoost').value } })
+        .then(function () { toast('已保存媒体轮强度'); load(); })
+        .catch(function (e) { toast('保存失败：' + e.message); });
+    };
     if ((el = $('accAdd'))) el.onclick = async function () {
       var url = ($('accUrl').value || '').trim();
       if (!/^wss?:\/\//.test(url)) { toast('地址要以 ws:// 或 wss:// 开头'); return; }
@@ -4324,7 +4334,7 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
           .then(function () { toast('已保存，下一轮生效'); load(); });
       };
     });
-
+    
     if ((el = $('memToggle'))) el.onclick = async function () {
       var el = this; // 捕获当次元素
       api('POST', '/im-bridge/settings', { memory: { enabled: !(data.settings.memory && data.settings.memory.enabled !== false) } })
@@ -4335,8 +4345,8 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
       api('POST', '/im-bridge/settings', { memory: { schedule:'daily',mode:'auto', maxChars: Number($('memChars').value) } })
         .then(function () { toast('已保存'); load(); });
     };
-
-
+    
+    
     if($('cacheMove'))$('cacheMove').onclick=async function(){
       var target=$('cacheInput').value.trim();if(!target){toast('请选择专用目录');return;}
       if(!await askConfirm('下次启动本机引擎时将整套桥接资料复制到 '+target+' 并校验，原资料保留。确定预约？'))return;
@@ -4412,7 +4422,7 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
       api('POST', '/im-bridge/settings', { voice: { enabled: !(data.settings.voice && data.settings.voice.enabled) } })
         .then(function () { toast('已保存'); load(); });
     };
-
+    
     if ((el = $('aiPersonaBtn'))) el.onclick = async function () {
       var el = this; // 捕获当次元素
       var desc = ($('aiPersonaDesc').value || '').trim();
@@ -4604,7 +4614,7 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
   function floatingSaveTargets() {
     var dirty=pageDrafts[tab]||{},buttons=new Set();
     if(tab==='local'&&localDraftEditing&&$('localSave')&&!$('localSave').disabled)buttons.add('localSave');
-    var allowed=new Set(['rhAudio-sing-save','rhAudio-speech-save','capApply','capLocalSave','capImportSave','capAssistSave','capVoiceSave','contactScopeSave','agSave','phSave','grSave','shSave','soulSave','vgSave','igSave','mSave','memSave','memDirSave','ownerSave','groupSave','baseSave','autoSave','vSave','vSaveEngine','vsSave','voiceStudioSave','searxSave','pickApply','mfSave','pfSave','dlSave','connectionRoutesSave','connectionSave','localSave','localInitiativeSave','cacheSave','pSave','careSave','learnSave','pcSave','wSave','accSave','lifeSave','profileSave','rlSave','rhSave']);
+    var allowed=new Set(['rhAudio-sing-save','rhAudio-speech-save','capApply','capLocalSave','capImportSave','capAssistSave','capVoiceSave','contactScopeSave','agSave','phSave','grSave','shSave','soulSave','vgSave','igSave','mSave','mediaBoostSave','memSave','memDirSave','ownerSave','groupSave','baseSave','autoSave','vSave','vSaveEngine','vsSave','voiceStudioSave','searxSave','pickApply','mfSave','pfSave','dlSave','connectionRoutesSave','connectionSave','localSave','localInitiativeSave','cacheSave','pSave','careSave','learnSave','pcSave','wSave','accSave','lifeSave','profileSave','rlSave','rhSave']);
     var fields=Array.from($('pane')?.querySelectorAll('input,textarea,select')||[]);
     Object.keys(dirty).forEach(function(key){
       var field=fields.find(function(el){return formKey(el)===key;});if(!field)return;
@@ -4681,7 +4691,7 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
     if ('mood' in payload) add(['moodEnabled','moodEvery','moodConfidence','moodDecay']);
     if ('learning' in payload) add(['learnEnabled','learnPassive','learnActive','learnFocus','learnInterval','learnDaily']);
     if ('websites' in payload) add(['websitesEnabled','websitesLearning','websitesAutoShare','websitesInterval','websitesSources']);
-    if ('media' in payload) add(['videoPlusEnabled']);
+    if ('media' in payload) add(['videoPlusEnabled','mediaBoost']);
     if ('basePersona' in payload) add(['basePersona']);
     if ('personae' in payload) add(['pName@' + (editId || 'new'), 'pPrompt@' + (editId || 'new'), 'pImport']);
     if ('owners' in payload) add(['ownersInput']);
@@ -5046,7 +5056,7 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
   var deliveryPollBusy=false;
   async function refreshDeliveryRows(){if(tab!=='delivery'||!$('deliveryRecords')||deliveryPollBusy)return;deliveryPollBusy=true;try{var v=await requestApi('GET','/im-bridge/deliveries');if(tab!=='delivery'||!$('deliveryRecords'))return;featureData.outbox=v.jobs||[];$('deliveryRecords').innerHTML=deliveryRows(featureData.outbox.slice().reverse());bindDeliveryActions();}catch{}finally{deliveryPollBusy=false;}}
   function viewDelivery() {
-    if(!featureData)return unavailableFeatures();var out='<div class="card"><h2>消息可靠性</h2><details><summary>高级：连续消息等待与恢复规则</summary><p class="muted">按平台消息 ID 去重。同一个人连续发来的消息会合并处理；链接、图片、命令和不同群成员的消息保持边界。手机版的文字分句会先保存整组再发送；确定尚未提交的断线消息会有限续发。已提交但回执不明确的消息不会自动重发。</p><label class="field">回复前停顿（毫秒，0 关闭；有新消息会重新计时）<input id="dlDelay" type="number" min="0" max="15000" step="500" value="'+Number(featureData.reliability.replyDelayMs??3000)+'"></label><p class="muted">默认 3000 毫秒：最后一条消息到达后等 3 秒再提交模型，期间再来消息会重新等 3 秒，给对方留出连续打字的窗口。</p><button class="primary" id="dlSave">保存</button></details></div><div class="card"><div class="section-heading"><h2>发送队列与回执</h2><span class="muted">每2秒更新发送与核对结果</span></div>';
+    if(!featureData)return unavailableFeatures();var out='<div class="card"><h2>消息可靠性</h2><details><summary>高级：连续消息等待与恢复规则</summary><p class="muted">按平台消息 ID 去重。同一个人连续发来的消息会合并处理；链接、图片、命令和不同群成员的消息保持边界。已经进入思考后又收到私聊新消息时，会中断当前回合并优先处理新消息，旧回复不再发送。手机版的文字分句会先保存整组再发送；确定尚未提交的断线消息会有限续发。已提交但回执不明确的消息不会自动重发。</p><label class="field">回复前停顿（毫秒，0 关闭；有新消息会重新计时）<input id="dlDelay" type="number" min="0" max="15000" step="500" value="'+Number(featureData.reliability.replyDelayMs??3000)+'"></label><p class="muted">默认 3000 毫秒：最后一条消息到达后等 3 秒再提交模型，期间再来消息会重新等 3 秒，给对方留出连续打字的窗口。</p><button class="primary" id="dlSave">保存</button></details></div><div class="card"><div class="section-heading"><h2>发送队列与回执</h2><span class="muted">每2秒更新发送与核对结果</span></div>';
     var jobs=(featureData.outbox||[]).slice().reverse();out+='<div id="deliveryRecords">'+deliveryRows(jobs)+'</div>';
     out+='</div>';
     var withheld=(featureData.audits||[]).filter(a=>!a.outboxIds?.length&&a.deliveryReason&&['withheld','failed','generated'].includes(a.deliveryState)).slice(-10).reverse();

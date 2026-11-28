@@ -150,7 +150,24 @@ export function createBilibiliService({directory,fetchImpl=fetch,makeQr,now=Date
       context:row.root!==row.id?byId.get(row.bvid+':'+row.root)?.text||'':'',
     }));
   }
-  async function info(s,c,bvid){const result=await api(s,c,'/x/web-interface/view',{bvid});return {...videoRow(result.data),aid:result.data.aid,cid:result.data.cid,pages:(result.data.pages||[]).map(p=>({page:p.page,cid:p.cid,title:text(p.part),duration:p.duration}))};}
+  async function info(s,c,bvid){const result=await api(s,c,'/x/web-interface/view',{bvid});return {...videoRow(result.data),aid:result.data.aid,cid:result.data.cid,mid:Number(result.data.owner?.mid)||0,pages:(result.data.pages||[]).map(p=>({page:p.page,cid:p.cid,title:text(p.part),duration:p.duration}))};}
+  const MEDIA_ACTION_LIMITS={like:12,favorite:6,follow:4};
+  function actionStore(s){
+    const day=new Date(now()).toISOString().slice(0,10);
+    if(!s.state.mediaActions||s.state.mediaActions.day!==day)s.state.mediaActions={day,like:[],favorite:[],follow:[]};
+    return s.state.mediaActions;
+  }
+  function mediaActionGate(s,kind,id,on){
+    if(!on)return;
+    const store=actionStore(s),limit=MEDIA_ACTION_LIMITS[kind];
+    if(store[kind].includes(id))return 'already';
+    if(store[kind].length>=limit)throw Error('今天这类互动已达到上限（'+limit+' 次），先不继续，避免像刷数据');
+    return '';
+  }
+  function markMediaAction(s,kind,id,on){
+    if(!on)return;
+    actionStore(s)[kind].push(id);save(s);
+  }
   async function comments(s,c,bvid,page=1,video){
     video??=await info(s,c,bvid);
     const result=await api(s,c,'/x/v2/reply',{type:1,oid:video.aid,pn:page,ps:10,sort:2});
@@ -346,6 +363,33 @@ export function createBilibiliService({directory,fetchImpl=fetch,makeQr,now=Date
         return {ok:!!draft.rpid,draft:{...draft},posted:!!draft.rpid,coverage:draft.rpid?'B站已返回评论 ID；尚未核对公开可见性':'没有取得评论 ID，结果待核对，未重试'};
       }catch(error){draft.status=error.apiCode!==undefined||!draft.publishStarted?'failed':'unknown';draft.error=draft.status==='failed'?'评论准备、图片上传或发布未完成：'+String(error.message).slice(0,160):'连接中断，评论结果待核对，未重试';draft.updatedAt=now();save(s);return {ok:false,draft:{...draft},posted:false,uncertain:draft.status==='unknown',error:draft.error};}
     }
+    if(['like','favorite','follow'].includes(action)){
+      if(!s.credential.SESSDATA||!s.credential.bili_jct)throw Error('请先扫码登录 B站，并保留可用的 csrf 凭据');
+      const bvid=biliVideoId(args.bvid),reading=s.state.history.find(h=>h.bvid===bvid);
+      if(!reading)throw Error('请先实际读取这条视频的资料，再决定要不要互动，不凭标题操作');
+      const video=await info(s,context,bvid);check(context);const on=args.on!==false;
+      if(action==='like'){
+        const gate=mediaActionGate(s,'like',bvid,on);if(gate==='already')return {ok:true,already:true,action:'like',bvid,on:true,coverage:'这条视频今天已经点过赞，本轮不重复'};
+        await api(s,context,'/x/web-interface/archive/like',{bvid,like:on?1:0,csrf:s.credential.bili_jct},{post:true});markMediaAction(s,'like',bvid,on);
+        return {ok:true,action:'like',bvid,on,coverage:on?'B站已接受点赞；未读回公开页面':'B站已接受取消点赞；未读回公开页面'};
+      }
+      if(action==='favorite'){
+        let folderId=String(args.folderId||s.state.favoriteFolderId||'');
+        if(!folderId){
+          const folders=await api(s,context,'/x/v3/fav/folder/created/list-all',{up_mid:s.credential.DedeUserID});
+          const first=(folders.data?.list||[])[0];folderId=String(first?.id||first?.fid||'');
+          if(!folderId)throw Error('这个 B站账号没有可用收藏夹，先建一个再收藏');
+          s.state.favoriteFolderId=folderId;save(s);
+        }
+        const gate=mediaActionGate(s,'favorite',bvid,on);if(gate==='already')return {ok:true,already:true,action:'favorite',bvid,folderId,on:true,coverage:'这条视频今天已经收藏过，本轮不重复'};
+        await api(s,context,'/x/v3/fav/resource/deal',{rid:video.aid,type:2,csrf:s.credential.bili_jct,[on?'add_media_ids':'del_media_ids']:folderId},{post:true});markMediaAction(s,'favorite',bvid,on);
+        return {ok:true,action:'favorite',bvid,folderId,on,coverage:on?'B站已接受收藏；未读回收藏夹页面':'B站已接受取消收藏；未读回收藏夹页面'};
+      }
+      const mid=String(video.mid||'');if(!mid)throw Error('没有取得 UP 主的真实 mid，先不关注');
+      const gate=mediaActionGate(s,'follow',mid,on);if(gate==='already')return {ok:true,already:true,action:'follow',mid,on:true,coverage:'今天已经关注过这个 UP 主，本轮不重复'};
+      await api(s,context,'/x/relation/modify',{fid:mid,act:on?1:2,re_src:11,csrf:s.credential.bili_jct},{post:true});markMediaAction(s,'follow',mid,on);
+      return {ok:true,action:'follow',mid,on,coverage:on?'B站已接受关注；未读回关注列表':'B站已接受取消关注；未读回关注列表'};
+    }
     const bvid=biliVideoId(args.bvid);
     if(action==='video')return {ok:true,video:await info(s,context,bvid)};
     if(action==='comments')return {ok:true,...await comments(s,context,bvid,page)};
@@ -358,4 +402,4 @@ export function createBilibiliService({directory,fetchImpl=fetch,makeQr,now=Date
   return {act,commentSamples,close(){closed=true;slots.clear();}};
 }
 
-export const BILIBILI_TOOL_PARAMETERS={type:'object',properties:{action:{type:'string',enum:['status','login','login-status','popular','recommend','search','video','comments','subtitles','frames','read','browse','draft']},query:{type:'string',maxLength:120},bvid:{type:'string',maxLength:200},page:{type:'integer',minimum:1,maximum:100},limit:{type:'integer',minimum:1,maximum:3},text:{type:'string',maxLength:1000},root:{type:'string',maxLength:30},parent:{type:'string',maxLength:30},replyId:{type:'string',maxLength:30},images:{type:'array',maxItems:3,items:{type:'string',description:'当前角色已生成图片的路径'}}},required:['action'],additionalProperties:false};
+export const BILIBILI_TOOL_PARAMETERS={type:'object',properties:{action:{type:'string',enum:['status','login','login-status','popular','recommend','search','video','comments','subtitles','frames','read','browse','draft','like','favorite','follow']},query:{type:'string',maxLength:120},bvid:{type:'string',maxLength:200},page:{type:'integer',minimum:1,maximum:100},limit:{type:'integer',minimum:1,maximum:3},text:{type:'string',maxLength:1000},root:{type:'string',maxLength:30},parent:{type:'string',maxLength:30},replyId:{type:'string',maxLength:30},images:{type:'array',maxItems:3,items:{type:'string',description:'当前角色已生成图片的路径'}},on:{type:'boolean',description:'默认 true；false 仅用于明确取消点赞/收藏/关注'},folderId:{type:'string',maxLength:30,description:'可选 B站收藏夹 id；不填用账号第一个收藏夹'}},required:['action'],additionalProperties:false};

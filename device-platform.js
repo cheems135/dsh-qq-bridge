@@ -1,6 +1,7 @@
 import {homedir} from 'node:os';
 import {join} from 'node:path';
-import {mkdirSync,writeFileSync} from 'node:fs';
+import {mkdirSync,writeFileSync,existsSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
 import {createDesktopNapCat} from './desktop-napcat.js';
 import {createLocalNapCat} from './mobile-napcat.js';
@@ -11,6 +12,16 @@ export const platform={
   napcatDir:isDesktop?join(homedir(),'NapCat'):'/root/projects/napcat/squashfs-root',
   presetDir:isDesktop?join(homedir(),'Documents/deepseek-harness/default-workspace'):'/root/projects/qq-bridge-mobile-presets',
 };
+export function bundledNapcatPaths(dir,exists=existsSync){
+ const launcher=join(dir,'snowcat-launch.bat');
+ return exists(join(dir,'napcat.mjs'))&&exists(launcher)?{dir,launcher}:null;
+}
+const bundledNapcat=bundledNapcatPaths(fileURLToPath(new URL('./napcat',import.meta.url)));
+export function applyBundledNapcat(config){
+ if(!isDesktop||!bundledNapcat)return null;
+ config.dir=bundledNapcat.dir;config.launcher=bundledNapcat.launcher;
+ return bundledNapcat;
+}
 export function createPlatformPhoneController(options){
   if(!isDesktop)return createMobilePhoneController(options);
   const pending=new Set();

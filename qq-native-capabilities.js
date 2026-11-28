@@ -40,6 +40,39 @@ export const QQ_NATIVE_CATALOG = Object.freeze([
   {action: 'set_group_whole_ban', title: '设置全员禁言', scope: 'group', write: true, required: ['group_id', 'enable']},
   {action: 'set_group_special_title', title: '设置群专属头衔', scope: 'group', write: true, required: ['group_id', 'user_id', 'special_title']},
   {action: '_send_group_notice', title: '发送群公告', scope: 'group', write: true, required: ['group_id', 'content']},
+  // —— SnowCat / NapCat 扩展能力 ——
+  // 只收录参数为标量的 action：本目录的参数校验只接受 string/number/boolean。
+  // 需要传数组的（send_forward_msg、translate_en2zh 等）不在此列，避免半吊子支持。
+  {action: 'delete_msg', title: '撤回一条消息', scope: 'self', write: true, required: ['message_id']},
+  {action: 'get_msg', title: '读取单条消息', scope: 'self', write: false, required: ['message_id']},
+  {action: 'set_msg_emoji_like', title: '给消息加表情回应', scope: 'self', write: true, required: ['message_id', 'emoji_id']},
+  {action: 'fetch_ptt_text', title: '把语音消息转成文字', scope: 'self', write: false, required: ['message_id']},
+  {action: 'set_essence_msg', title: '设为群精华消息', scope: 'self', write: true, required: ['message_id']},
+  {action: 'delete_essence_msg', title: '移除群精华消息', scope: 'self', write: true, required: ['message_id']},
+  {action: 'get_friends_with_category', title: '获取好友分组', scope: 'self', write: false, required: []},
+  {action: 'get_recent_contact', title: '获取最近联系人', scope: 'self', write: false, required: []},
+  {action: 'get_profile_like', title: '获取自己的点赞列表', scope: 'self', write: false, required: []},
+  {action: 'get_online_clients', title: '获取当前在线客户端', scope: 'self', write: false, required: []},
+  {action: 'get_group_system_msg', title: '获取群系统消息', scope: 'self', write: false, required: []},
+  {action: 'fetch_custom_face', title: '获取自己的表情包列表', scope: 'self', write: false, required: []},
+  {action: 'add_custom_face', title: '把已准备的真实图片加入表情包', scope: 'self', write: true, required: ['file']},
+  {action: 'set_group_sign', title: '群签到', scope: 'group', write: true, required: ['group_id']},
+  {action: 'get_group_signed_list', title: '获取群签到列表', scope: 'group', write: false, required: ['group_id']},
+  {action: 'get_group_album_list', title: '获取群相册列表', scope: 'group', write: false, required: ['group_id']},
+  {action: 'get_group_album_media_list', title: '获取群相册内容', scope: 'group', write: false, required: ['group_id', 'album_id']},
+  {action: 'get_group_at_all_remain', title: '查询剩余@全体次数', scope: 'group', write: false, required: ['group_id']},
+  {action: 'get_group_shut_list', title: '获取群禁言列表', scope: 'group', write: false, required: ['group_id']},
+  {action: 'set_group_remark', title: '设置群备注', scope: 'group', write: true, required: ['group_id', 'remark']},
+  {action: 'set_friend_remark', title: '设置好友备注', scope: 'private', write: true, required: ['user_id', 'remark']},
+  {action: 'set_group_admin', title: '设置或取消群管理员', scope: 'group', write: true, required: ['group_id', 'user_id', 'enable']},
+  {action: 'set_group_kick', title: '移出群成员', scope: 'group', write: true, required: ['group_id', 'user_id']},
+  {action: 'set_group_leave', title: '退出群聊', scope: 'group', write: true, required: ['group_id']},
+  // 合并转发：node 数组由 validateForwardNodes 逐项校验，只放行文本/表情/远程图片
+  {action: 'send_group_forward_msg', title: '向群发送合并转发', scope: 'group', write: true, required: ['group_id', 'messages']},
+  {action: 'send_private_forward_msg', title: '向好友发送合并转发', scope: 'private', write: true, required: ['user_id', 'messages']},
+  {action: 'forward_friend_single_msg', title: '把单条消息转发给好友', scope: 'private', write: true, required: ['message_id', 'user_id']},
+  {action: 'forward_group_single_msg', title: '把单条消息转发到群', scope: 'group', write: true, required: ['message_id', 'group_id']},
+  {action: 'get_forward_msg', title: '读取合并转发内容', scope: 'self', write: false, required: ['message_id']},
 ].map(freezeEntry));
 
 const HONOR_TYPES = new Set(['all', 'talkative', 'performer', 'legend', 'strong_newbie', 'emotion']);
@@ -83,6 +116,35 @@ const SCHEMAS = new Map([
   ['set_group_whole_ban', schema(['group_id', 'enable'], {group_id: 'group_id', enable: 'boolean'})],
   ['set_group_special_title', schema(['group_id', 'user_id', 'special_title'], {group_id: 'group_id', user_id: 'user_id', special_title: 'special_title', duration: 'duration'})],
   ['_send_group_notice', schema(['group_id', 'content'], {group_id: 'group_id', content: 'notice'})],
+  ['delete_msg', schema(['message_id'], {message_id: 'message_id'})],
+  ['get_msg', schema(['message_id'], {message_id: 'message_id'})],
+  ['set_msg_emoji_like', schema(['message_id', 'emoji_id'], {message_id: 'message_id', emoji_id: 'emoji_id', set: 'boolean'})],
+  ['fetch_ptt_text', schema(['message_id'], {message_id: 'message_id'})],
+  ['set_essence_msg', schema(['message_id'], {message_id: 'message_id'})],
+  ['delete_essence_msg', schema(['message_id'], {message_id: 'message_id'})],
+  ['get_friends_with_category', schema([], {})],
+  ['get_recent_contact', schema([], {count: 'count'})],
+  ['get_profile_like', schema([], {})],
+  ['get_online_clients', schema([], {})],
+  ['get_group_system_msg', schema([], {})],
+  ['fetch_custom_face', schema([], {count: 'count'})],
+  ['add_custom_face', schema(['file'], {file: 'upload_file'})],
+  ['set_group_sign', schema(['group_id'], {group_id: 'group_id'})],
+  ['get_group_signed_list', schema(['group_id'], {group_id: 'group_id'})],
+  ['get_group_album_list', schema(['group_id'], {group_id: 'group_id'})],
+  ['get_group_album_media_list', schema(['group_id', 'album_id'], {group_id: 'group_id', album_id: 'album_id'})],
+  ['get_group_at_all_remain', schema(['group_id'], {group_id: 'group_id'})],
+  ['get_group_shut_list', schema(['group_id'], {group_id: 'group_id'})],
+  ['set_group_remark', schema(['group_id', 'remark'], {group_id: 'group_id', remark: 'remark'})],
+  ['set_friend_remark', schema(['user_id', 'remark'], {user_id: 'user_id', remark: 'remark'})],
+  ['set_group_admin', schema(['group_id', 'user_id', 'enable'], {group_id: 'group_id', user_id: 'user_id', enable: 'boolean'})],
+  ['set_group_kick', schema(['group_id', 'user_id'], {group_id: 'group_id', user_id: 'user_id', reject_add_request: 'boolean'})],
+  ['set_group_leave', schema(['group_id'], {group_id: 'group_id'})],
+  ['send_group_forward_msg', schema(['group_id', 'messages'], {group_id: 'group_id', messages: 'node_list'})],
+  ['send_private_forward_msg', schema(['user_id', 'messages'], {user_id: 'user_id', messages: 'node_list'})],
+  ['forward_friend_single_msg', schema(['message_id', 'user_id'], {message_id: 'message_id', user_id: 'user_id'})],
+  ['forward_group_single_msg', schema(['message_id', 'group_id'], {message_id: 'message_id', group_id: 'group_id'})],
+  ['get_forward_msg', schema(['message_id'], {message_id: 'message_id'})],
 ]);
 
 function activeContext(context) {
@@ -174,6 +236,48 @@ function boundedText(value, max) {
     && String(value).length <= max;
 }
 
+const FORWARD_SEGMENTS = new Set(['text', 'face', 'image']);
+
+/**
+ * 合并转发的 node 数组。只放行能核实内容的三类片段：
+ * 文本、内置表情、远程图片。本地路径一律拒绝，避免把机器上的文件转发出去。
+ */
+function validateForwardNodes(value) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 100) return null;
+  const nodes = [];
+  for (const item of value) {
+    if (!plainObject(item) || item.type !== 'node' || !plainObject(item.data)) return null;
+    const data = item.data;
+    const uin = numericId(data.uin);
+    if (!uin) return null;
+    const name = boundedText(data.name, 64) ? String(data.name) : '';
+    if (!Array.isArray(data.content) || data.content.length < 1 || data.content.length > 50) return null;
+    const content = [];
+    for (const segment of data.content) {
+      if (!plainObject(segment) || !plainObject(segment.data)) return null;
+      const type = String(segment.type ?? '');
+      if (!FORWARD_SEGMENTS.has(type)) return null;
+      if (type === 'text') {
+        const text = boundedText(segment.data.text, 2000) ? String(segment.data.text) : '';
+        if (!text) return null;
+        content.push({type: 'text', data: {text}});
+      } else if (type === 'face') {
+        const id = numericId(segment.data.id);
+        if (!id) return null;
+        content.push({type: 'face', data: {id}});
+      } else {
+        const file = typeof segment.data.file === 'string' && /^https?:\/\/\S{1,1500}$/i.test(segment.data.file)
+          ? segment.data.file
+          : '';
+        if (!file) return null;
+        content.push({type: 'image', data: {file}});
+      }
+    }
+    nodes.push({type: 'node', data: {uin, name, content}});
+  }
+  return nodes;
+}
+
 function validateValue(kind, value) {
   switch (kind) {
     case 'group_id':
@@ -226,6 +330,25 @@ function validateValue(kind, value) {
       return boundedText(value, 128) ? String(value) : null;
     case 'notice':
       return boundedText(value, 10000) && String(value).trim() ? String(value) : null;
+    case 'message_id':
+      // QQ 的 message_id 可能是超出 2^53 的整数，字符串形式要原样透传
+      if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return value;
+      if (typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value)) return value;
+      return null;
+    case 'emoji_id':
+      if (typeof value === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(value)) return value;
+      if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return String(value);
+      return null;
+    case 'remark':
+      return boundedText(value, 128) ? String(value) : null;
+    case 'album_id':
+      return boundedText(value, 64) && String(value).trim() ? String(value) : null;
+    case 'count':
+      if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= 100) return value;
+      if (typeof value === 'string' && /^[1-9]\d{0,2}$/.test(value) && Number(value) <= 100) return Number(value);
+      return null;
+    case 'node_list':
+      return validateForwardNodes(value);
     default:
       return null;
   }
@@ -241,7 +364,9 @@ function validateParams(def, params) {
   for (const key of Object.keys(params)) {
     if (!Object.hasOwn(schemaDefinition.keys, key)) return null;
     const value = params[key];
-    if (value === undefined || value === null || !primitive(value)) return null;
+    // 不再一律要求标量：node_list 这类复合参数由各自的 kind 严格校验，
+    // 其余 kind 仍然是原样的大小写与类型检查。
+    if (value === undefined || value === null) return null;
     const checked = validateValue(schemaDefinition.keys[key], value);
     if (checked === null) return null;
     normalized[key] = checked;

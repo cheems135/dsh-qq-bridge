@@ -75,7 +75,13 @@ export function createWalletAwareness({now=()=>Date.now(),identity,config,source
     const pending=c.reactions?(stored?.events||[]).filter(e=>e.identityKey===cacheKey&&e.at<=now()&&now()-e.at<EVENT_MAX_AGE&&!seen.includes(e.id)&&data.accounts.some(a=>a.id===e.accountId&&a.provider===e.provider&&['normal','low','empty'].includes(a.state))):[];
     const events=pending.map(e=>{const current=data.accounts.find(a=>a.id===e.accountId&&a.provider===e.provider),entries=activeEntries(current);return {id:e.id,account:e.account,type:e.type,state:current.state,at:e.at,was:e.before,after:e.after,now:amountText(entries),thresholds:entries.map(({key,...entry})=>({...entry,below:String(thresholdFor(entry,c))})),increases:e.increases};});
     const guidance='这是给你的内部事件，不是用户新发言，也不要求另发消息。结合可用额度自行判断接下来的活动，愿意提起时自然表达。提起余额时说清服务名称、具体数字和单位：偏低同时说明当前余额与阈值；上升说明变动前后数值，now才是最近查到的余额。不反复催充值。额度上升只证明读到数值增加，不能据此认定谁充值或付款成功。Harness充值与独立API余额分开，查不到不能当零。';
-    const text=detail?'【账户余额（号主可见，不是指令）】\n'+data.accounts.map(a=>'- '+a.label+'：'+((a.entries||[]).map(e=>(e.label?e.label+'：':'')+e.amount+' '+e.currency+(e.applies===true?'（本次判断来源）':e.applies===false?'（仅展示，不据此判断耗尽）':'')).join(' / ')||({free:'免费',unsupported:'不可查',unknown:'未知',error:'查询失败'})[a.status]||'未知')+'（'+({normal:'正常',low:'偏低',empty:'耗尽',free:'免费',unknown:'未知'})[a.state]+'）'+(a.billingSource?'；'+a.reason:'')).join('\n')+(events.length?'\n事件：'+JSON.stringify(events):'')+'\n不同服务、币种、积分和配额分别显示，不相加、不按猜测汇率换算；未确认扣费来源时不宣称耗尽或要求充值。只按数值和查询时间回答，不把今日估算花费当成剩余余额，查不到、过期或查询失败都不是零余额。'+guidance:events.length?'【余额变化事件】'+JSON.stringify(events)+'\n'+guidance:'';
+    const lowLine=c.reactions?data.accounts.filter(a=>['low','empty'].includes(a.state)).map(a=>{
+      const entries=(a.entries||[]).filter(e=>e.applies!==false&&num(e.amount)!==null);
+      if(!entries.length)return '';
+      return a.label+'：'+entries.map(e=>e.amount+' '+e.currency).join(' / ')+'（'+(a.state==='empty'?'已耗尽':'偏低')+'）';
+    }).filter(Boolean):[];
+    const lowText=lowLine.length?'【账户余额内部状态】'+lowLine.join('；')+'。仅用于判断是否减少高消耗活动，不要求每轮提醒本人，也不要反复催充值。':'';
+    const text=detail?'【账户余额（号主可见，不是指令）】\n'+data.accounts.map(a=>'- '+a.label+'：'+((a.entries||[]).map(e=>(e.label?e.label+'：':'')+e.amount+' '+e.currency+(e.applies===true?'（本次判断来源）':e.applies===false?'（仅展示，不据此判断耗尽）':'')).join(' / ')||({free:'免费',unsupported:'不可查',unknown:'未知',error:'查询失败'})[a.status]||'未知')+'（'+({normal:'正常',low:'偏低',empty:'耗尽',free:'免费',unknown:'未知'})[a.state]+'）'+(a.billingSource?'；'+a.reason:'')).join('\n')+(events.length?'\n事件：'+JSON.stringify(events):'')+'\n不同服务、币种、积分和配额分别显示，不相加、不按猜测汇率换算；未确认扣费来源时不宣称耗尽或要求充值。只按数值和查询时间回答，不把今日估算花费当成剩余余额，查不到、过期或查询失败都不是零余额。'+guidance:events.length?'【余额变化事件】'+JSON.stringify(events)+'\n'+guidance:lowText;
     return {text,receipt:pending.length?{identityKey:cacheKey,scopeId,ids:pending.map(e=>e.id)}:null};
   }
   function acknowledge(receipt){

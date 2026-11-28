@@ -3,26 +3,22 @@ node_modules/
 .DS_Store
 Thumbs.db
 
-# Runtime user data and local credentials
-/data/
-/cache/
-/outputs/
-/work/
+# Local runtime, credentials, caches and personal media must never be published.
+napcat/
+data/
+*.bundle
+.git-credentials
 .env
 .env.*
-!.env.example
-*.pem
-*.key
-
-# Personal media and generated local assets are not part of the public source release.
-/assets/voice-recipes/
-/assets/sfx-samples/
-/assets/fonts/xiaolai/
+settings.json
+state.json
+features.json
+voice-recipes/
+sfx-samples/
+assets/fonts/xiaolai/
+*.bak-*
+debug.log
 __pycache__/
 *.pyc
-/test-temp/
-/.prompt-preferences-tests/
-/.voice-preference-tests/
-
-# Default local media output, including verification images
-/local-media/
+.prompt-preferences-tests/
+.voice-preference-tests/

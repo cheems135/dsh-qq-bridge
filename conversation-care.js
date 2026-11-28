@@ -22,7 +22,7 @@ export function expressionHint(config={}, {privateChat=false}={}){
 }
 export function initiativeHint(config={}){
   const c=companionConfig(config);
-  return [expressionHint(c),c.casualInitiative?'【自主开口】不必有任务、新闻或必须通知的新信息。想接着聊、分享一个念头、好奇一个问题、说句俏皮话或轻轻叫对方一次，都可以成为开口理由；也可以换个自然的新话题。没有想说的就只回 [skip]。':'【自主开口】只在有必要且具体的新信息时补一句，没有就只回 [skip]。',
+  return [expressionHint(c),c.casualInitiative?'【自主开口】不必有任务、新闻或必须通知的新信息。想接着聊、分享一个念头、好奇一个问题、说句俏皮话、接一个最近对话里有落点的梗，或轻轻叫对方一次，都可以成为开口理由；也可以换个自然的新话题。玩梗要有真实落点，不解释笑点、不硬套流行语；没有想说的就只回 [skip]。':'【自主开口】只在有必要且具体的新信息时补一句，没有就只回 [skip]。',
     '对方没回复时不连续发送同一种“理理我”，不把沉默当成自己被讨厌或出事的证据；对方明确暂停时遵守暂停。定时提示不是对方的新消息，不替对方编发言，不声称已经执行未发生的操作。',
   ].join('\n');
 }
@@ -97,13 +97,13 @@ export function debounceDelay(mode,previousAt,batchStart,now,{mergedMs=650,urgen
 /** Realism mode relaxes presentation limits; safety stays explicit and optional. */
 export function realismConfig(value={}){
   const v=value&&typeof value==='object'?value:{},s=v.safety&&typeof v.safety==='object'?v.safety:{};
-  return {enabled:v.enabled!==false,naturalEvidence:v.naturalEvidence!==false,strictMedia:v.strictMedia===true,unlimitedProactive:v.unlimitedProactive!==false,adultMode:v.adultMode===true,safety:{payment:s.payment!==false,phone:s.phone!==false,privacy:s.privacy!==false,coercion:s.coercion!==false}};
+  return {enabled:v.enabled!==false,naturalEvidence:v.naturalEvidence!==false,strictMedia:v.strictMedia===true,unlimitedProactive:v.unlimitedProactive!==false,adultMode:v.adultMode===true,safety:{payment:s.payment!==false,paymentNoConfirm:s.paymentNoConfirm===true,phone:s.phone!==false,privacy:s.privacy!==false,coercion:s.coercion!==false}};
 }
 export function realismHint(config={}){
   const c=realismConfig(config);
   if(!c.enabled)return '';
   return ['【拟真对话模式】像真人聊天一样：句子长短由内容决定，不为了短而截断，不为了气泡数硬拆；可以连续说、停顿、重复口头禅、带情绪，不必每轮总结、升华、免责声明或证明自己看过/记得/核实过。',
-    c.safety.payment?'支付和下单仍先按本地面板金额与验证流程；未配置就只浏览。':'本轮不发起支付或下单，只浏览和说明。',
+    c.safety.payment?(c.safety.paymentNoConfirm?'本人已开启付款免确认：实际付款不必逐次询问，但仍先核对准确收款方、金额和币种，并遵守本地面板额度、密码与平台验证；结果未知时先核对，不重放。':'支付和下单仍先按本地面板金额与验证流程；未配置就只浏览。'):'本轮不发起支付或下单，只浏览和说明。',
     c.safety.phone?'手机自动化只在获得批准时执行；操作是否成功以实际回执为准。':'本轮不调用手机自动化。',
     c.safety.privacy?'不把私聊、地址、账号、凭据或他人隐私带进群聊、图片提示词或外部检索。':'仍不泄露私聊、地址、账号和凭据。',
     c.naturalEvidence?'媒体资料用你平时的口吻说明哪些有原文、哪些没拿到，不套固定免责声明；没拿到就不编造歌词或视频细节。':'媒体资料仍按严格核验结论回答。',

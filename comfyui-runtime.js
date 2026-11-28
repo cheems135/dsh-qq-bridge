@@ -448,7 +448,7 @@ export function createComfyRuntime({getConfig, root, fetchImpl = fetch} = {}) {
         }
         throw error;
       }
-      const mediaDir = resolve(String(c.mediaDir || process.env.LOCAL_MEDIA_DIR || 'local-media'));
+      const mediaDir = resolve(String(c.mediaDir || process.env.LOCAL_MEDIA_DIR || 'D:/CodexData/workspaces/2026-11-04/qq/outputs/local-media'));
       const mediaEntry = ['image','video','text','audio'].includes(spec.output?.kind) && spec.output?.node ? {outputs:{[spec.output.node]:entry.outputs?.[spec.output.node]||{}}} : entry;
       const {media, collected} = await downloadMedia(c.baseUrl, mediaEntry, mediaDir, submitted.prompt_id, signal, spec.maxBytes || c.maxBytes);
       const expectedKind = spec.output?.kind || (['image', 'video'].includes(kind) ? kind : '');

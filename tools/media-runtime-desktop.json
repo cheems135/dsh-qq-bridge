@@ -1,0 +1,12 @@
+{
+  "ffmpegPath": "E:/Codex/tools/qq-bridge-video-tools/ffmpeg-master-latest-win64-gpl/bin/ffmpeg.exe",
+  "distribution": "imageio-ffmpeg 0.6.0",
+  "maxFrames": 8,
+  "ffprobePath": "E:/Codex/tools/qq-bridge-video-tools/ffmpeg-master-latest-win64-gpl/bin/ffprobe.exe",
+  "magickPath": "E:/Codex/tools/qq-bridge-video-tools/ImageMagick/magick.exe",
+  "videoPlusPythonPath": "E:/Codex/tools/qq-bridge-video-plus/Scripts/python.exe",
+  "whisperModelPath": "E:/Codex/tools/qq-bridge-video-plus/models/small",
+  "adbPath": "E:/Codex/tools/qq-bridge-android/platform-tools/adb.exe",
+  "scoreSingingPythonPath": "E:/Codex/tools/qq-bridge-score-singing/Scripts/python.exe",
+  "hearingModelPath": "D:/CodexData/work/qq-hearing-runtime/yamnet.tflite"
+}

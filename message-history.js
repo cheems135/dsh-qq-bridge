@@ -234,3 +234,4 @@ export function parseHistoryCursor(value) {
   if (!match || timeOf({time:Number(match[1])}) !== Number(match[1])) throw Error('历史分页位置无效，请重新打开会话');
   return {time:Number(match[1]), id:match[2]};
 }
+

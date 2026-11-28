@@ -11,7 +11,7 @@ export function createGameSessions({policy,metaFor,request,open,now=()=>Date.now
   const old=sessions.get(key);if(old&&old.fingerprint===createHash('sha256').update(JSON.stringify(args)).digest('hex')&&old.until>now())return {ok:true,alreadyPlaying:true,session:old,coverage:'本次游戏已打开，继续观察现有窗口，不重开'};
   const receipt=policy.check(metaFor(c),args,trusted,{allowMatchingGrant:true,decisionId:a.decisionId});policy.consume(receipt);
   const result=await open(args,c),session={name:args.name,url:args.url,shortcut:args.shortcut,windowId:String(result.windowId||''),controls:0,observations:result.file||result.elements||result.snapshot?1:0,startedAt:now(),until:now()+60*60000,fingerprint:createHash('sha256').update(JSON.stringify(args)).digest('hex')};sessions.set(key,session);
-  return {...result,session,coverage:'已实际打开游戏；继续用真实浏览器或设备工具观察和操作。打开不等于玩过，付款仍需本人同意，评论仍按独立设置'};
+  return {...result,session,coverage:'已实际打开游戏；继续用真实浏览器或设备工具观察和操作。打开不等于玩过，付款按本机免确认设置，评论仍按独立设置'};
  }
  return {act,record};
 }

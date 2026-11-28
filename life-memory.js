@@ -211,6 +211,13 @@ export function createLifeMemory({storage,now=()=>Date.now(),timeZone='Asia/Shan
         for(const part of LIFE_PHASES){
           const generated=slots.filter(s=>s.end>Math.max(part.start,notBefore)&&s.start<part.end).map(s=>({...s,planOnly:!s.requested&&(s.planOnly!==false||digitalActivityKind(s)==='rest'),start:Math.max(s.start,part.start,notBefore),end:Math.min(s.end,part.end)}));
           if(!generated.length)continue;
+          // A model can otherwise fill every future gap with symbolic daily plans,
+          // leaving the day with no executable task at all. Keep one concrete,
+          // goal-bearing activity in each generated window when one exists.
+          const concrete=generated.filter(s=>digitalActivityKind(s)!=='rest'&&digitalActivityKind(s)!=='sleep'&&s.end-s.start>=20&&String(s.goal||'').trim());
+          if(concrete.length&&!generated.some(s=>s.planOnly===false&&digitalActivityKind(s)!=='rest'&&digitalActivityKind(s)!=='sleep')){
+            concrete.sort((a,b)=>(b.end-b.start)-(a.end-a.start))[0].planOnly=false;
+          }
           const prior=nextDay[part.id]||{slots:[]};
           const kept=prior.slots.filter(s=>s.end<=notBefore||s.requested||digitalActivityKind(s)!=='unsupported');
           nextDay[part.id]={...prior,generatedAt:now(),policy:'digital-v3',simulated:true,slots:[...kept,...generated].sort((a,b)=>a.start-b.start)};

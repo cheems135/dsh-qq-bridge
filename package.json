@@ -1,6 +1,6 @@
 {
   "name": "dsh-im-bridge",
-  "version": "1.63.0-rc.21",
+  "version": "1.63.0-rc.35",
   "private": true,
   "type": "module",
   "description": "QQ 桥接：手机与电脑共用 API 核心，电脑版另支持本地",
@@ -120,6 +120,7 @@
     "sync-union.js",
     "qq-image-input.js",
     "agent-capabilities.js",
+    "channel-service.js",
     "browser-controller.js",
     "desktop-controller.js",
     "audio-analysis.js",
@@ -315,11 +316,7 @@
     "voice-scenes.json",
     "sleep-awareness.js",
     "voice-output-check.js",
-    "initiative-grounding.js",
-    "docs/quickstart.md",
-    "docs/api-workflows.md",
-    "docs/feature-guide.md",
-    "test/fixtures/runninghub-sing-2102953894560231426.txt"
+    "initiative-grounding.js"
   ],
   "dsh": {
     "bundle": {

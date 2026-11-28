@@ -46,7 +46,7 @@ html[data-device-ui="phone"] .form-two,html[data-device-ui="phone"] .form-grid{d
 html[data-device-ui="phone"] input:not([type="checkbox"]):not([type="radio"]),html[data-device-ui="phone"] select,html[data-device-ui="phone"] textarea{max-width:100%;min-height:44px;font-size:16px;border-radius:11px}
 html[data-device-ui="phone"] input:not([type="checkbox"]):not([type="radio"]),html[data-device-ui="phone"] textarea,html[data-device-ui="phone"] select{color:var(--ink);background:var(--panel-2);border-color:var(--line2)}
 html[data-device-ui="phone"] input::placeholder,html[data-device-ui="phone"] textarea::placeholder{color:var(--ink3);opacity:1}
-html[data-device-ui="phone"] input[type="checkbox"],html[data-device-ui="phone"] input[type="radio"]{width:20px;height:20px;flex-shrink:0}
+html[data-device-ui="phone"] input[type="checkbox"],html[data-device-ui="phone"] input[type="radio"]{width:34px;height:20px;flex-shrink:0}
 html[data-device-ui="phone"] .btnrow{display:flex;gap:8px;flex-wrap:wrap}
 html[data-device-ui="phone"] button{min-height:42px;touch-action:manipulation}
 html[data-device-ui="phone"] button:not(.primary):not(.danger){color:var(--ink)}

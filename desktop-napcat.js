@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {execFile,spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {randomBytes} from 'node:crypto';
 import {createDesktopStartupHealth} from './desktop-startup-health.js';
 
 const qqBuildPattern=/^\d{1,4}(?:\.\d{1,5}){2}[.-]\d{1,9}$/;
@@ -91,8 +92,8 @@ export function createQQStartupRuntimeReader(readRecord, currentProfile, current
 
 export function desktopLaunchPlan({dir,qq,custom='',qqPath,env=process.env},exists=fs.existsSync){
  if(!/^\d{5,12}$/.test(String(qq)))throw Error('请先配置本机QQ账号');
- const native=path.join(dir,'NapCatWinBootMain.exe'),hook=path.join(dir,'NapCatWinBootHook.dll');
- const file=custom||(exists(native)?native:exists(path.join(dir,'launcher-user.bat'))?path.join(dir,'launcher-user.bat'):path.join(dir,'launcher.bat'));
+ const native=path.join(dir,'NapCatWinBootMain.exe'),hook=path.join(dir,'NapCatWinBootHook.dll'),snowcat=path.join(dir,'snowcat-launch.bat');
+ const file=custom||(exists(native)?native:exists(path.join(dir,'launcher-user.bat'))?path.join(dir,'launcher-user.bat'):exists(snowcat)?snowcat:path.join(dir,'launcher.bat'));
  if(!exists(file))throw Error('没有找到电脑NapCat启动器');
  const common={cwd:dir,windowsHide:true,detached:false,env:{...env,NAPCAT_PATCH_PACKAGE:path.join(dir,'qqnt.json'),NAPCAT_LOAD_PATH:path.join(dir,'loadNapCat.js'),NAPCAT_INJECT_PATH:hook,NAPCAT_LAUNCHER_PATH:native,NAPCAT_MAIN_PATH:path.join(dir,'napcat.mjs')}};
  if(path.basename(file).toLowerCase()==='napcatwinbootmain.exe'){
@@ -161,12 +162,37 @@ export function readRegisteredQQPath(run=spawnSync, exists=fs.existsSync) {
  return '';
 }
 
+export function ensureDesktopWebuiConfig(dir,io=fs,token=randomBytes(16).toString('hex')){
+ const file=path.join(dir,'config','webui.json');
+ if(io.existsSync(file))return false;
+ io.mkdirSync(path.dirname(file),{recursive:true});
+ io.writeFileSync(file,JSON.stringify({token}),{flag:'wx',mode:0o600});
+ return true;
+}
+
+export function rememberDesktopAutoLogin(dir,qq,io=fs){
+ const file=path.join(dir,'config','webui.json');
+ const account=String(qq||'');
+ if(!/^\d{5,12}$/.test(account))return false;
+ let config={};
+ try{
+  const raw=io.readFileSync(file,'utf8');
+  config=raw.trim()?JSON.parse(raw):{};
+ }catch{return false;}
+ if(!config||typeof config!=='object'||Array.isArray(config))return false;
+ if(String(config.autoLoginAccount||'')===account)return false;
+ config.autoLoginAccount=account;
+ io.mkdirSync(path.dirname(file),{recursive:true});
+ io.writeFileSync(file,JSON.stringify(config),{mode:0o600});
+ return true;
+}
+
 export function createDesktopNapCat(options){
  const io=options.fs||fs,launch=options.spawnImpl||spawn,run=options.spawnSyncImpl||spawnSync;
  const recordFile=path.join(options.getDataDir(),'desktop-qq-process.json');
  let starting=null, lastLaunch=null, registeredPath='', checkedRegistryAt=0;
  const account=()=>{const qq=String(options.getAccount()||'');if(!/^\d{5,12}$/.test(qq))throw Error('无法确定当前机器人账号');return qq;};
- const launcher=()=>{const custom=options.getLauncher?.();if(custom)return custom;const dir=options.getDir(),native=path.join(dir,'NapCatWinBootMain.exe');return io.existsSync(native)?native:io.existsSync(path.join(dir,'launcher-user.bat'))?path.join(dir,'launcher-user.bat'):path.join(dir,'launcher.bat');};
+ const launcher=()=>{const custom=options.getLauncher?.();if(custom)return custom;const dir=options.getDir(),native=path.join(dir,'NapCatWinBootMain.exe');return io.existsSync(native)?native:io.existsSync(path.join(dir,'launcher-user.bat'))?path.join(dir,'launcher-user.bat'):io.existsSync(path.join(dir,'snowcat-launch.bat'))?path.join(dir,'snowcat-launch.bat'):path.join(dir,'launcher.bat');};
  function qqPath(){
   const configured=options.getQQPath?.();
   if(configured&&io.existsSync(configured))return configured;
@@ -195,6 +221,8 @@ export function createDesktopNapCat(options){
   const dir=options.getDir(),qq=account(),file=launcher(),native=/NapCatWinBootMain\.exe$/i.test(file);
   const build=installation(),setupKey=health.key();
   const plan=desktopLaunchPlan({dir,qq,custom:options.getLauncher?.()||'',qqPath:native?qqPath():undefined},p=>io.existsSync(p));
+  ensureDesktopWebuiConfig(dir,io);
+  rememberDesktopAutoLogin(dir,qq,io);
   const log=path.join(options.getCacheDir?.()||options.getDataDir(),'napcat-desktop.log');io.mkdirSync(path.dirname(log),{recursive:true});
   const fd=io.openSync(log,'a',0o600);let child;try{child=launch(plan.file,plan.args,{...plan.options,stdio:['ignore',fd,fd]});}finally{io.closeSync(fd);}
   await new Promise((resolve,reject)=>{let timer=null,done=false;const finish=error=>{if(done)return;done=true;if(timer)clearTimeout(timer);error?reject(error):resolve();};child.once('error',()=>finish(Error('电脑QQ启动请求失败，请检查本机启动日志')));child.once('exit',code=>finish(code===0?null:Error('电脑QQ启动器提前退出，请在连接页检查状态')));child.once('spawn',()=>{timer=setTimeout(()=>finish(),1800);});});

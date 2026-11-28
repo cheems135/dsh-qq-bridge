@@ -2,7 +2,7 @@ import {mkdirSync,readFileSync,writeFileSync,renameSync,realpathSync} from 'node
 import {join,relative,isAbsolute,basename} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {imageBytes} from './social-images.js';
-export const SOCIAL_IMAGE_RULES='空间配图由你按内容选择：搜索到的图片、实际截图、生成图片、自己逐笔画的作品都可以，也可以不配图。先用 bridge_social_image 准备并观察实际图片，再把返回的 file 放进 bridge_qq_profile.images；不把搜索图说成自拍，不把截图说成画作。生成时沿用正常生图的人设参考、画风、日程穿搭、头饰和场景逻辑，角色风格优先，当前明确要求优先于默认。自拍才使用角色身份，风景或作品不强塞角色。自己画画用 bridge_drawing 建画布、加笔画并 render，不能把生图说成手绘。截图只选你正在浏览的公开作品或自有创作，避开账号、私聊、通知、二维码、凭据和个人信息，必要时重新截局部；公开动态不带私人记忆。没有取得实际文件、准备失败或上传失败时不要声称已经配图，也不要悄悄丢掉选定图片发布纯文字。';
+export const SOCIAL_IMAGE_RULES='空间配图由你按内容选择：搜索到的图片、实际截图、生成图片、自己逐笔画的作品都可以，配不配图也由你决定。先用 bridge_social_image 准备并观察实际图片，再把返回的 file 放进 bridge_qq_profile.images；不把搜索图说成自拍，不把截图说成画作。生成时沿用正常生图的人设参考、画风、日程穿搭、头饰和场景逻辑，角色风格优先，当前明确要求优先于默认。自拍才使用角色身份，风景或作品不强塞角色。自己画画用 bridge_drawing 建画布、加笔画并 render，不能把生图说成手绘。截图只选你正在浏览的公开作品或自有创作，避开账号、私聊、通知、二维码、凭据和个人信息，必要时重新截局部；公开动态不带私人记忆。没有取得实际文件、准备失败或上传失败时不要声称已经配图，也不要悄悄丢掉选定图片发布纯文字。';
 export function createSocialAssets({rootFor,authorize,now=Date.now}={}){
  const root=c=>rootFor(c),manifest=c=>{try{return JSON.parse(readFileSync(join(root(c),'assets.json'),'utf8'));}catch(e){if(e.code==='ENOENT')return {items:[]};throw e;}};
  const check=c=>{if(!authorize(c))throw Error('账号、人设或任务已变化，停止准备空间配图');c.signal?.throwIfAborted();};

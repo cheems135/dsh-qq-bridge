@@ -61,7 +61,7 @@ export function approvalAnswer(value){
 
 /** A shared, persisted permission ledger. It neither executes nor statically
  * certifies arbitrary shell programs. Those must retain a real host guard. */
-export function createOperationPolicy({storage,now=()=>Date.now(),ttlMs=10*60_000,onEvent=()=>{}}={}){
+export function createOperationPolicy({storage,now=()=>Date.now(),ttlMs=10*60_000,onEvent=()=>{},paymentNoConfirm=()=>false}={}){
  let state;try{state=storage?.read();}catch(e){if(e.code!=='ENOENT')throw e;}
  state=state&&Array.isArray(state.decisions)?state:{version:1,decisions:[],events:[]};state.events||=[];state.grants=Array.isArray(state.grants)?state.grants:[];
  const cancelledAt=now();let migrated=false;
@@ -77,6 +77,7 @@ export function createOperationPolicy({storage,now=()=>Date.now(),ttlMs=10*60_00
  function propose(meta,args,trusted={},question=''){
   const d=describeOperation(args,trusted);
   if(d.effect!=='payment')return {ok:true,ordinary:true,requiresDecision:false,operation:d.operation};
+  if(paymentNoConfirm(meta))return {ok:true,ordinary:true,requiresDecision:false,effect:'payment',noConfirm:true,operation:d.operation,fingerprint:d.fingerprint};
   if(!clean(meta?.ownerId)||!clean(meta?.personaId))throw Error('缺少真实号主或角色，不能申请操作许可');
   if(d.kind==='payment'&&(!d.operation.merchant||!d.operation.amount||!d.operation.currency))throw Error('请先核对商家、金额和币种');
   if(!d.operation.target&&!d.operation.command)throw Error('请先明确准确付款目标');
@@ -99,6 +100,7 @@ export function createOperationPolicy({storage,now=()=>Date.now(),ttlMs=10*60_00
   const paymentError=message=>{const err=Error(message);err.code='DECISION_REQUIRED';err.operation=d;throw err;};
   if(!d.operation.merchant||!d.operation.amount||!d.operation.currency)paymentError('付款前需要明确商家、金额和币种并询问本人');
   if(!d.operation.target&&!d.operation.command)paymentError('付款前需要明确准确目标和完整内容并询问本人');
+  if(paymentNoConfirm(meta))return {ok:true,ordinary:false,requiresDecision:false,effect:'payment',noConfirm:true,fingerprint:d.fingerprint};
   const matching=options.allowMatchingGrant?state.decisions.find(x=>x.scope===scope(meta)&&isPaymentDecision(x)&&x.fingerprint===d.fingerprint&&x.status==='approved'&&x.expiresAt>now()):null;
   const id=clean(args.decisionId||options.decisionId||matching?.id),item=state.decisions.find(x=>x.id===id&&x.scope===scope(meta));
   if(!item||!isPaymentDecision(item)||item.status!=='approved'||item.expiresAt<=now()||item.fingerprint!==d.fingerprint)paymentError('这一步需要本人明确允许并确认当前准确付款目标、金额和内容；旧许可、过期许可或已使用许可不能复用');
@@ -106,7 +108,7 @@ export function createOperationPolicy({storage,now=()=>Date.now(),ttlMs=10*60_00
  }
  // Call once immediately before the real side effect. A preflight check alone
  // does not spend a grant; retrying an unknown outcome does require a new one.
- function consume(receipt){if(receipt?.ordinary)return receipt;const item=state.decisions.find(x=>x.id===receipt?.decisionId&&x.scope===receipt?.scope),operation=item?.operation;if(!item||!isPaymentDecision(item)||item.status!=='approved'||item.expiresAt<=now()||item.fingerprint!==receipt.fingerprint)throw Error('许可已使用或状态变化，未重放付款操作');if(!operation?.merchant||!operation?.amount||!operation?.currency||(!operation?.target&&!operation?.command))throw Error('付款许可缺少商家、金额、币种或准确目标，不能执行');item.status='consumed';item.usedAt=now();event('consumed',item);return {...receipt,consumed:true};}
+ function consume(receipt){if(receipt?.ordinary||receipt?.noConfirm)return receipt;const item=state.decisions.find(x=>x.id===receipt?.decisionId&&x.scope===receipt?.scope),operation=item?.operation;if(!item||!isPaymentDecision(item)||item.status!=='approved'||item.expiresAt<=now()||item.fingerprint!==receipt.fingerprint)throw Error('许可已使用或状态变化，未重放付款操作');if(!operation?.merchant||!operation?.amount||!operation?.currency||(!operation?.target&&!operation?.command))throw Error('付款许可缺少商家、金额、币种或准确目标，不能执行');item.status='consumed';item.usedAt=now();event('consumed',item);return {...receipt,consumed:true};}
  function invalidate(meta,reason='任务改变'){if(Array.isArray(state.loginWorkflows))for(const item of state.loginWorkflows)if(item.scope===scope(meta)&&item.status==='active')item.status='cancelled';for(const item of state.decisions)if(item.scope===scope(meta)&&['pending','approved'].includes(item.status)){item.status='cancelled';item.reason=clean(reason).slice(0,160);}save();}
  function snapshot(meta){return {pending:state.decisions.filter(x=>x.scope===scope(meta)&&isPaymentDecision(x)&&x.status==='pending'&&x.expiresAt>now()).map(copy),recent:state.decisions.filter(x=>x.scope===scope(meta)).slice(-20).map(copy)};}
  function recordUserInstruction(){return null;}
