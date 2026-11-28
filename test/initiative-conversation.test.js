@@ -107,6 +107,13 @@ test('actual API send gate enforces spacing but allows a new topic after the con
   assert.equal(check(repairCheck),'');
 });
 
+test('a caption queued after an image stays in the same proactive episode',()=>{
+  const image={...actor,id:'image-job',proactiveEpisode:'next',status:'queued',at:at-60_000,lastIncoming:at-70_000};
+  const caption={...actor,id:'caption-job',proactiveEpisode:'next',afterImageId:'image-job',segments:[{type:'text',data:{text:'爸爸，这张给你看。'}}]};
+  assert.equal(proactiveDenial(caption,[{...image,episode:'next',deliveryId:'image-job',at:at-60_000,lastIncoming:at-70_000}],at-70_000,at,60),'');
+  assert.match(proactiveDenial({...caption,afterImageId:''},[{...image,episode:'next',deliveryId:'image-job',at:at-60_000,lastIncoming:at-70_000}],at-70_000,at,60),/已经占用/);
+});
+
 test('local pacing skips inference during the interval, then keeps reply status alongside a fresh draft',async()=>{
   let c={id:'p',key:chat,accountId,personaId,signature:'one',allowed:true,lastIncoming:at-90*60_000,
     day:'2026-11-19',clock:'16:04',history:[{role:'user',content:'刚才那篇文章我读完了。'}],contactHold:'主动私聊间隔还未到'};

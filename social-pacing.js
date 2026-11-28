@@ -37,6 +37,9 @@ export function proactiveDenial(job,rows,lastIncoming,now=Date.now(),privateMinG
  const gap=Math.max(0,Math.min(1440,Number(privateMinGapMinutes)||0))*60_000;
  if(gap&&privateContact(job.chat)&&!job.commitmentId){
   if(episode){
+   // A caption/text bubble queued after the image belongs to the same
+   // intentional share. It is not a second proactive notification.
+   if(job.afterImageId)return '';
    if(Number(lastIncoming||0)<=Number(episode.lastIncoming||0)){
     if(job.id&&episode.deliveryId===job.id)return '';
     if(job.id&&job.bubbleIndex===1&&job.proactiveParagraphBatch&&job.proactiveParagraphBatch===episode.paragraphBatch
