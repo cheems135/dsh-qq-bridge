@@ -5855,7 +5855,8 @@ export function apply(ctx, rawConfig) {
     catch(error){auto.lastError={at:Date.now(),action:'decision',message:String(error.message).slice(0,200)};auto.lastNoneAt=Date.now();saveState();log('autonomy: decision failed, no action submitted');return {error:'主动判断格式无效或服务失败，未执行动作'};}
     if(stopped||accountPaused||generation!==(featureState.generation||0)||accountId!==(settings.activeAccountId||'')||JSON.stringify(autonomyConfig())!==JSON.stringify(config)||plannedPersona!==JSON.stringify(activePersona(contextKey))||plannedContext!==operationContextStamp(operationContext(contextKey))||!candidatesCurrent())return {skipped:'changed'};
     if(!manual&&((featureState.inbox||[]).some(j=>['queued','processing'].includes(j.status))||(featureState.outbox||[]).some(j=>['queued','sending'].includes(j.status))||[...chats.values()].some(c=>c.turns?.size||c.pendingTurns?.length)))return {skipped:'qq-priority'};
-    wallet?.acknowledge?.(walletNotice?.receipt);
+    // Do not consume the one-time wallet alert here. A background choice may
+    // be "none"; the owner still needs the alert on the next real turn.
     const chosen=offered.find(c=>initiativeChoiceId(c)===decision.action);
     const action = chosen?.action||'none';
     const reason = String(decision.reason ?? '').slice(0, 120);
@@ -10685,6 +10686,9 @@ export function apply(ctx, rawConfig) {
   }
   function walletNoticeFor(key){
     if(!wallet||!settings.wallet.enabled||typeof key!=='string'||!key.startsWith('private:')||!settings.owners.includes(key.slice(8)))return null;
+    // Background decisions may read the notice without consuming it. If this
+    // tick chooses silence, the same first-low alert must survive for the next
+    // owner turn instead of disappearing into the autonomy prompt.
     return wallet.notice?.({isOwner:true,scope:JSON.stringify([settings.activeAccountId||'',key,activePersona(key).id]),detail:false})||null;
   }
   async function prepareWalletContext(chat,content,words=''){
