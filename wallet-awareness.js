@@ -1,8 +1,8 @@
 import {createHash} from 'node:crypto';
 import {runningHubBillingSource,RUNNINGHUB_BALANCE_REVISION} from './runninghub-balance.js';
 const num=v=>['number','string'].includes(typeof v)&&String(v).trim()!==''&&Number.isFinite(Number(v))?Number(v):null;
-export const WALLET_EVENT_REVISION='20261128-low-five-v4';
-const EVENT_KEY='__walletEventsV4',EVENT_VERSION=4,EVENT_MAX_AGE=24*3600000;
+export const WALLET_EVENT_REVISION='20261129-low-five-v5';
+const EVENT_KEY='__walletEventsV5',EVENT_VERSION=5,EVENT_MAX_AGE=24*3600000;
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const activeEntries=account=>(account.entries||[]).filter(e=>e.applies!==false&&num(e.amount)!==null).map(e=>({key:JSON.stringify([e.kind,e.currency,e.label||'']),amount:String(e.amount),currency:e.currency,kind:e.kind,...(e.label?{label:e.label}:{})}));
 const amountText=entries=>entries.map(e=>e.amount+' '+e.currency).join(' / ');
@@ -36,18 +36,23 @@ export function createWalletAwareness({now=()=>Date.now(),identity,config,source
     const c=walletConfig(config()),valid=accounts.filter(a=>['normal','low','empty'].includes(walletState(a,c)));
     if(!valid.length)return;
     const existing=ledger()[EVENT_KEY];if(existing&&existing.version!==EVENT_VERSION){eventError='余额提醒记录格式未知，原记录已保留';return;}
-    const data=existing?structuredClone(existing):{version:EVENT_VERSION,serial:0,observations:{},events:[],scopes:{}};
+    const data=existing?structuredClone(existing):{version:EVENT_VERSION,serial:0,observations:{},events:[],scopes:{},alerts:{}};
+    data.alerts||={};
     for(const account of valid){
-      const wallet=hash([identityKey,account.id,account.provider,account.billingSource||'']),entries=activeEntries(account),units=entries.map(e=>e.key).sort().join('|'),old=data.observations[wallet];
+      const wallet=hash([identityKey,account.id,account.provider,account.billingSource||'']),alertWallet=hash([account.id,account.provider,account.billingSource||'']),entries=activeEntries(account),units=entries.map(e=>e.key).sort().join('|'),old=data.observations[wallet];
       const before=old?.units===units?old:null,state=walletState(account,c),enabled=c.enabled&&c.reactions;
       const increases=before?.enabled?entries.flatMap(e=>{const matches=before.entries.filter(p=>p.key===e.key),prior=matches.length===1&&entries.filter(p=>p.key===e.key).length===1?matches[0]:null;return prior&&Number(e.amount)>Number(prior.amount)?[{currency:e.currency,kind:e.kind,...(e.label?{label:e.label}:{}),before:prior.amount,after:e.amount}]:[];}):[];
       const low=enabled&&['low','empty'].includes(state)&&(!before||!before.enabled||!['low','empty'].includes(before.state)||state==='empty'&&before.state!=='empty');
       if(enabled&&(increases.length||low)){
-        const type=increases.length?'increased':state==='empty'?'empty':'low',serial=++data.serial;
+        const type=increases.length?'increased':state==='empty'?'empty':'low',serial=++data.serial,alertKey=type==='increased'?alertWallet+':increased:'+(before?amountText(before.entries):'')+'->'+amountText(entries):alertWallet+':'+type;
         data.events=data.events.filter(e=>e.wallet!==wallet);
-        data.events.push({id:hash([wallet,serial,now(),type]),wallet,identityKey,accountId:account.id,provider:account.provider,account:account.label,type,state,at:now(),before:before?amountText(before.entries):'',after:amountText(entries),increases});
+        if(!data.alerts[alertKey]){
+          data.events.push({id:hash([alertWallet,serial,now(),type]),wallet,identityKey,accountId:account.id,provider:account.provider,account:account.label,type,state,at:now(),before:before?amountText(before.entries):'',after:amountText(entries),increases});
+          data.alerts[alertKey]=now();
+        }
       }
       if(!enabled)data.events=data.events.filter(e=>e.wallet!==wallet);
+      if(state==='normal'){delete data.alerts[alertWallet+':low'];delete data.alerts[alertWallet+':empty'];}
       data.observations[wallet]={state,units,entries,enabled,at:now()};
     }
     data.events=data.events.filter(e=>e.at<=now()&&now()-e.at<EVENT_MAX_AGE).slice(-64);
@@ -72,7 +77,7 @@ export function createWalletAwareness({now=()=>Date.now(),identity,config,source
   function notice({isOwner=false,scope='',detail=false}={}){
     const c=walletConfig(config());if(!c.enabled||!isOwner)return {text:'',receipt:null};
     const data=snapshot(),stored=book(),scopeId=hash(scope),seen=stored?.scopes[scopeId]?.seen||[];
-    const pending=c.reactions?(stored?.events||[]).filter(e=>e.identityKey===cacheKey&&e.at<=now()&&now()-e.at<EVENT_MAX_AGE&&!seen.includes(e.id)&&data.accounts.some(a=>a.id===e.accountId&&a.provider===e.provider&&['normal','low','empty'].includes(a.state))):[];
+    const pending=c.reactions?(stored?.events||[]).filter(e=>e.at<=now()&&now()-e.at<EVENT_MAX_AGE&&!seen.includes(e.id)&&data.accounts.some(a=>a.id===e.accountId&&a.provider===e.provider&&['normal','low','empty'].includes(a.state))):[];
     const events=pending.map(e=>{const current=data.accounts.find(a=>a.id===e.accountId&&a.provider===e.provider),entries=activeEntries(current);return {id:e.id,account:e.account,type:e.type,state:current.state,at:e.at,was:e.before,after:e.after,now:amountText(entries),thresholds:entries.map(({key,...entry})=>({...entry,below:String(thresholdFor(entry,c))})),increases:e.increases};});
     const eventLabels=events.map(e=>e.type==='increased'?'余额回升':e.state==='empty'?'余额耗尽':'余额首次低于提醒线（偏低）');
     const eventGuidance='这是单独的内部余额提醒，不是每轮附带的余额状态，也不是用户新发言。它不是让你立刻另发系统消息；在接下来这一轮正常回复里，必须把这条变化当成已经发生的真实事实处理。首次低于提醒线时，用一句自然的话让号主知道你注意到了，并说清服务名、具体金额、币种和提醒线；余额回升时说明从多少回升到多少。不要连续催充值，不把回升说成付款成功，也不编造是谁充值。';
@@ -93,6 +98,7 @@ export function createWalletAwareness({now=()=>Date.now(),identity,config,source
     if(!receipt||receipt.identityKey!==cacheKey||cacheKey!==key()||!book())return false;
     const data=structuredClone(book()),prior=data.scopes[receipt.scopeId]?.seen||[];
     data.scopes[receipt.scopeId]={seen:[...new Set([...prior,...receipt.ids])].slice(-64),at:now()};
+    data.events=(data.events||[]).filter(e=>!receipt.ids.includes(e.id));
     for(const [id]of Object.entries(data.scopes).sort(([,a],[,b])=>b.at-a.at).slice(32))delete data.scopes[id];
     return persist(data);
   }
