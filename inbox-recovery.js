@@ -90,6 +90,37 @@ export function markInterruptedInbox(inbox) {
   }
 }
 
+// A newer private message can cancel the in-flight answer and leave the older
+// message with `superseded`. Only the newest unanswered message in a chat is
+// eligible, and only while no later reply has already reached that chat. This
+// avoids replaying a backlog that would interrupt the user's latest message.
+export function requeueSupersededAdmissions(inbox, audits, {accountId, now = Date.now(), maxAge = 24 * 3600000, outbox = []} = {}) {
+  const candidates = new Map();
+  const replySent = row => row?.deliveryState === 'sent' ||
+    (Array.isArray(row?.outboxIds) && row.outboxIds.some(id => outbox.some(job => job.id === id && job.status === 'sent')));
+  for (const job of inbox) {
+    if (job.status !== 'admitted' || job.accountId !== accountId || !job.key?.startsWith('private:') || !job.payload || now - job.at > maxAge) continue;
+    const ids = [...(job.payload._bridgeReceivedIds || job.receivedIds || [job.payload.message_id])]
+      .filter(value => value != null).map(String);
+    if (!ids.length) continue;
+    const audit = audits
+      .filter(row => row.accountId === accountId && row.chat === job.key && ids.every(id => (row.inboundIds || []).map(String).includes(id)))
+      .sort((a, b) => b.at - a.at)[0];
+    if (!audit || audit.status !== 'superseded') continue;
+    if (audits.some(row => row.accountId === accountId && row.chat === job.key && row.at > audit.at &&
+      row.status === 'completed' && replySent(row))) continue;
+    const previous = candidates.get(job.key);
+    if (!previous || previous.at < job.at) candidates.set(job.key, job);
+  }
+  let count = 0;
+  for (const job of candidates.values()) {
+    job.status = 'queued';
+    job.error = '';
+    count++;
+  }
+  return count;
+}
+
 function idsOf(values) {
   return (Array.isArray(values) ? values : []).filter(id => id != null && id !== '').map(String);
 }

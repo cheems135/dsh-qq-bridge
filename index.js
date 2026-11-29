@@ -11,7 +11,7 @@ import {qqTurnMeta,markSubmissionStarted} from './qq-turn-context.js';
 import {boundSelfProfileScope,createSelfProfileReader} from './qq-self-profile.js';
 import {profileBackgroundScope,storedProfileBackgroundUrl,profileBackgroundRoute} from './qq-profile-background.js';
 import {selectIncomingBatch} from './incoming-batch.js';
-import {retainInbox, markInterruptedInbox, reconcileUncertainInbox,repairPrivateReviewAdmission,recoverInterruptedAdmissions,restoreInboxPayload,settleInterruptedAdmissions} from './inbox-recovery.js?interruptedInputs=20261125-v3';
+import {retainInbox, markInterruptedInbox, reconcileUncertainInbox,repairPrivateReviewAdmission,recoverInterruptedAdmissions,restoreInboxPayload,settleInterruptedAdmissions,requeueSupersededAdmissions} from './inbox-recovery.js?interruptedInputs=20261125-v3';
 import {coverRequestTitle,createCoverLibrary,isRenderedCoverFilename} from './cover-library.js';
 import {selectSingingPlan,parseSingingRequest,singingSegment} from './singing-plan.js';
 import {selectReferenceSinging,singingUsedTitles,sameMusicReference,singingTitleKey,usableCover,SINGING_POLICY_RULE} from './singing-policy.js';
@@ -6538,6 +6538,11 @@ export function apply(ctx, rawConfig) {
         if(socket!==client||!client.ready||client.qqSenderId!==id||stopped||accountPaused)return;
         armDeliveryVerification();
         recoverUncertainInbox();
+        const requeued = requeueSupersededAdmissions(featureState.inbox, featureState.audits || [], {accountId: settings.activeAccountId || '', maxAge: 60 * 60 * 1000, outbox: featureState.outbox || []});
+        if (requeued) {
+          saveFeatures();
+          log(`inbox recovery: requeued ${requeued} superseded private message${requeued === 1 ? '' : 's'}`);
+        }
         resumeQueuedInbox();
         void flushOutbox();
         void catchUpMissedMessages().catch(error => log('startup catch-up failed: '+(error?.message ?? error)));
