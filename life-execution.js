@@ -357,7 +357,7 @@ export function createLifeExecution({storage,config,roles,sceneFor,activityFor=s
    const blockedSlot=jobs(role.meta).find(j=>['needs_reconcile','failed'].includes(j.status)&&j.scene?.date===sc.date&&j.scene?.end>calendarNow(now()).clock&&(j.steps||[]).some(s=>!s.idempotent&&['started','unknown'].includes(s.status)));
    if(blockedSlot&&!sc.requested)continue;
    const kind=activityKind(sc);
-   const quietSlot=!sc.requested&&kind!=='sleep'&&(sc.planOnly===true||kind==='rest');
+   const quietSlot=kind!=='sleep'&&(sc.planOnly===true||kind==='rest');
    let explicitResume;
    if(quietSlot){
     for(const old of jobs(role.meta))if(old.group?.open)await closeGroupWindow(old.meta,old,'进入日常计划时段，结束群参与');

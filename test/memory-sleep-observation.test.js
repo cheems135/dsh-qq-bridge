@@ -90,5 +90,5 @@ test('adjacent same-activity schedule slots merge in display without mutating sc
  assert.equal(merge([{start:0,end:30,activity:'画画'},{start:40,end:60,activity:'画画'}]).length,2);
  assert.equal(merge([{start:0,end:30,activity:'聊天',groupIds:['11111']},{start:30,end:60,activity:'聊天',groupIds:['22222']}]).length,2);
  for(const script of html.matchAll(/<script\b[^>]*>([^]*?)<\/script>/gi))new vm.Script(script[1]);
- assert.match(html,/slots=mergeDisplaySlots\(today\.slots/);assert.match(html,/mergeDisplaySlots\(Object\.values\(pair\[1\]\)/);
+ assert.match(html,/slots=mergeDisplaySlots\(today\.slots/);assert.match(html,/mergeDisplaySlots\(Object\.entries\(pair\[1\]\)/);assert.match(html,/cpActualProbability/);assert.match(html,/data-cp-slot-mode/);assert.match(html,/lifeActualProbability/);
 });
