@@ -585,6 +585,8 @@ test('a solo private sticker is a conversational reaction even without recent hi
   const imageHint=vm.runInContext(stickerCode+'\nimageTurnHint',h.sandbox);
   const reaction={type:'image',data:{sub_type:1}};
   assert.match(imageHint(h.chat,{message:[reaction]}),/直接说自己的反应/);
+  assert.match(imageHint(h.chat,{message:[{type:'image',data:{sub_type:7,summary:'[菜狗]'}}]}),/直接说自己的反应/);
+  assert.match(imageHint(h.chat,{message:[{type:'image',data:{sub_type:0,summary:''}}]}),/直接说自己的反应/);
   assert.equal(imageHint(h.chat,{message:[reaction,{type:'text',data:{text:'这个表情是什么意思？'}}]}),IMAGE_CONVERSATION_HINT);
   assert.equal(imageHint({...h.chat,kind:'group'},{message:[reaction]}),IMAGE_CONVERSATION_HINT);
   const caption='这只企鹅吐着舌头看人，是不是替你说"别得意！就这？"';
@@ -592,6 +594,10 @@ test('a solo private sticker is a conversational reaction even without recent hi
   assert.equal(stickerReplyText(caption),'');
   assert.equal(stickerReplyText(caption+'。\n'+natural),natural);
   assert.equal(stickerReplyText(natural),natural);
+  assert.equal(stickerReplyText('蓝外套加白头发，还单眼眨着比手指，这张是在说我吗'),'');
+  assert.equal(stickerReplyText('举着个 YES，还戴墨镜装酷'),'');
+  assert.equal(stickerReplyText('这张笑得也太傻了，牙都露出来'),'');
+  assert.equal(stickerReplyText('这个大拇指……是夸我猜对了，还是笑我想太多啊'),'');
 });
 
 test('actual local sticker turn buffers narration and only rewrites a discarded draft',async()=>{

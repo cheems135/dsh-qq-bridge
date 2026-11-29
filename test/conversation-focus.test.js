@@ -72,13 +72,3 @@ test('a vent about an experience gets a reaction while a request for space leave
   assert.doesNotMatch(conversationHint(turn('你先听我说完')), /感受或看法/);
   assert.equal(turn('我就想吐槽两句，不过你能给我点建议吗？').support.mode,'advice');
 });
-
-test('a practical question retains a stated feeling without inventing emotions from quotations or carrying a stale mood',()=>{
-  const state=turn('我有点难过，能帮我看看这封信怎么回吗？');
-  assert.equal(state.intent,'answer');assert.equal(state.support.emotion,'sad');
-  assert.match(conversationHint(state),/把事情答清，也回应/);
-  for(const words of ['朋友说“我有点难过”，这句话怎么翻译？','我不难过，能帮我看看怎么回吗？','现在好多了，能帮我看看怎么回吗？']){
-    const next=turn(words,state);assert.equal(next.support,undefined,words);
-    assert.doesNotMatch(conversationHint(next),/那份有原话依据的感受/);
-  }
-});

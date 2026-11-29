@@ -1,6 +1,6 @@
-import {audioDeliveryKind} from '../audio-delivery.js';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import crypto from 'node:crypto';import path from 'node:path';
 import {naturalBubbleParts} from '../chat-bubbles.js';
+import {audioDeliveryKind} from '../audio-delivery.js';
 import {imageShareReply,imageOnlyRequest} from '../sharing-dialogue.js';
 import {naturalLinkReply} from '../link-sharing.js';import {executeLocalAutonomy} from '../local-autonomy.js';
 const source=fs.readFileSync(process.env.QQ_SHARING_SOURCE?path.join(process.env.QQ_SHARING_SOURCE,'index.js'):new URL('../index.js',import.meta.url),'utf8').replace(/\r\n/g,'\n');
@@ -63,6 +63,7 @@ test('mixed audio artifact and chapter validate both inputs and concurrent retri
  await assert.rejects(send('https://example.org/unread'),/先实际读取/);assert.equal(f.sent.length,0);
  const [first,repeat]=await Promise.all([send('https://example.org/chapter'),send('https://example.org/chapter')]);
  assert.equal(first.deliveryId,repeat.deliveryId);assert.equal(f.job.shares.length,1);
+ // 音频作品改发语音气泡(record)而不是文件
  assert.deepEqual(f.sent.map(r=>r.segments[0].type),['record','text','text']);
  assert.deepEqual(f.sent.slice(1).map(r=>r.segments[0].data.text),['一起听听','https://example.org/chapter']);
 });

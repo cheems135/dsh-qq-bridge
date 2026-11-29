@@ -134,7 +134,8 @@ test('phone has API sources and does not advertise local fallback',()=>{
   assert.equal(r.device,'phone');assert.equal(r.apiComplement,false);assert(r.items.every(i=>i.backend==='api'));
 });
 test('a host with no selected chat model can still display its other configured sources',()=>{
-  const r=serviceSourceOverview({model:null});assert.equal(r.items[0].state,'incomplete');assert.equal(r.items.length,5);
+  const r=serviceSourceOverview({model:null});assert.equal(r.items[0].state,'incomplete');/// 服务来源已扩展到五项（新增语音/视频等独立来源）
+ assert.equal(r.items.length,5);
 });
 test('legacy voice selection can still execute locally while chat uses API',()=>{
   const r=serviceSourceOverview({settings:{voice:{enabled:true,localai:{preset:'own-voice',baseUrl:'http://localhost:9000'}}},voiceEngine:'localai',model:{provider:'api',model:'chat'}});

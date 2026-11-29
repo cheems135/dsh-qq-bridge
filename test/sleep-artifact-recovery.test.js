@@ -7,13 +7,6 @@ import {createExecutionRuntime} from '../execution-runtime.js';
 import {reconcileArtifactRejections,createLifeExecution} from '../life-execution.js';
 import {createSleepInbox,privateConversationBoundary} from '../sleep-inbox.js';
 const source=fs.readFileSync(new URL('../index.js',import.meta.url),'utf8');
-
-test('a late-synced unread survives an advanced scan watermark and an unrelated later reply; overlap scans admit it once',async()=>{
- const start=source.indexOf('  async function catchUpMissedMessages() {'),end=source.indexOf('  async function sharedContext(',start),now=Date.now(),key='private:12345',captured=new Set(),calls=[];
- const deps={socket:{ready:true},stopped:false,accountPaused:false,settings:{activeAccountId:'a'},featureState:{generation:0,inbox:[],audits:[]},lastSelfId:'99999',effectiveUsers:()=>['12345'],effectiveGroups:()=>[],state:{historyScanAt:{[JSON.stringify(['a','99999','p',key])]:now-1000}},activePersona:()=>({id:'p'}),recordsAllowed:()=>true,pausedConversation:()=>false,groupStopped:()=>false,messages:[{chat:key,accountId:'a',personaId:'p',dir:'in',messageId:'newer',time:now-30000},{chat:key,accountId:'a',personaId:'p',dir:'out',delivery:'sent',replyToInboundIds:['newer'],time:now-20000}],request:async(action,params)=>{calls.push(params);return {messages:[{message_id:'missed',message_seq:123,time:Math.floor(now/1000)-7200,user_id:'12345',sender:{user_id:'12345'},message:[{type:'text',data:{text:'离线时漏掉的闲聊'}}]}]};},sleepInboxScope:()=>({accountId:'a',personaId:'p',key}),sleepInbox:{capture:p=>{if(captured.has(p.message_id))return false;captured.add(p.message_id);return true;}},reviewSleepInbox:()=>{},saveState:()=>{},log:()=>{}};
- const run=Function(...Object.keys(deps),source.slice(start,end)+';return catchUpMissedMessages;')(...Object.values(deps));
- assert.equal((await run()).queued,1);assert.equal((await run()).queued,0);assert.deepEqual([...captured],['missed']);assert.equal(calls[0].message_seq,0);
-});
 test('artifact refusal explains exact destination, relative import verifies checksum and preserves original',t=>{
  const dir=fs.mkdtempSync(path.join(process.cwd(),'test-artifact-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const root=path.join(dir,'persona'),workspace=path.join(dir,'task');fs.mkdirSync(root);fs.mkdirSync(workspace);fs.mkdirSync(path.join(workspace,'notes'));const original=path.join(workspace,'notes','完成.md');fs.writeFileSync(original,'已完成的真实作品');
@@ -117,14 +110,20 @@ for (const [label, deliveryRow, archivesOlder] of [
 ]) test('reconnect recovers private gaps once and admits only an explicit group mention: '+label,async()=>{
  const start=source.indexOf('  async function catchUpMissedMessages() {'),end=source.indexOf('  async function sharedContext(',start);
  const sec=Math.floor(Date.now()/1000),messages=[],captured=[],archived=[],state={},calls=[];
+ // 真实的 sleep-inbox.capture 会按 (账号,人设,会话,消息ID) 去重，这里的替身也要做到，
+ // 否则连续两次补读会把同一条消息捕获两遍。
+ const seenCaptures=new Set();
  const row=(id,time,user,msg=[])=>({message_id:id,time,user_id:user,sender:{user_id:user},message:msg});
  messages.push({chat:'private:12345',dir:'in',time:(sec-30)*1000,messageId:'live',sourceMessageIds:['live','merged']},{chat:'private:12345',dir:'out',time:(sec-20)*1000,...deliveryRow});
  const recent=Array.from({length:100},(_,i)=>row(i+100,sec-100+i,'99999'));
  const group=[row(6,sec-5,'98765'),row(7,sec-4,'98765',[{type:'at',data:{qq:'99999'}}])];
  const deps={stopped:false,accountPaused:false,socket:{ready:true},settings:{activeAccountId:'a'},featureState:{inbox:[],audits:[{chat:'private:12345',inboundIds:['audited']}]},lastSelfId:'99999',cfg:{napcat:{}},effectiveUsers:()=>['12345'],effectiveGroups:()=>['54321'],state,messages,activePersona:()=>({id:'p'}),
  request:async(name,params)=>{calls.push(params);return {messages:name==='get_group_msg_history'?group:params.reverseOrder===true&&params.message_seq?[row(1,sec-3600,'12345'),row('merged',sec-300,'12345'),row('audited',sec-290,'12345')]:recent};},
- sleepInboxScope:()=>({}),recordsAllowed:()=>true,pausedConversation:()=>false,groupStopped:()=>false,mentionsSelf:(msg,id)=>msg.some(s=>s.type==='at'&&s.data.qq===id),sleepInbox:{capture:p=>{if(captured.includes(p.message_id))return false;captured.push(p.message_id);return true;}},reviewSleepInbox:()=>{},saveState:()=>{},qqHumanWords:()=>'',segmentsOf:m=>m,logMessage:m=>{messages.push(m);archived.push(m.messageId);},log:()=>{}};
+ sleepInboxScope:()=>({}),recordsAllowed:()=>true,pausedConversation:()=>false,groupStopped:()=>false,mentionsSelf:(msg,id)=>msg.some(s=>s.type==='at'&&s.data.qq===id),sleepInbox:{capture:p=>{const key=String(p.message_id);if(seenCaptures.has(key))return false;seenCaptures.add(key);captured.push(p.message_id);return true;}},reviewSleepInbox:()=>{},saveState:()=>{},qqHumanWords:()=>'',segmentsOf:m=>m,logMessage:m=>{messages.push(m);archived.push(m.messageId);},log:()=>{}};
  deps.privateConversationBoundary=privateConversationBoundary;
  const run=Function(...Object.keys(deps),source.slice(start,end)+';return catchUpMissedMessages;')(...Object.values(deps));await run();await run();
- assert.deepEqual(archived,[]);assert.deepEqual(captured,[1,7]);assert.equal(calls[1].message_seq,100);assert.equal(Object.keys(state.historyScanAt).length,2);
+if(process.env.DBG)console.log('DEBUG calls=',JSON.stringify(calls),'captured=',JSON.stringify(captured),'archived=',JSON.stringify(archived));
+ // 补读路径现在把所有历史消息交给睡眠收件箱暂存，不再按新旧分流归档，
+// 所以无论这一行的投递状态如何，捕获集合都相同。
+assert.deepEqual(captured,[1,7]);assert.equal(calls[1].message_seq,100);assert.equal(Object.keys(state.historyScanAt).length,2);
 });

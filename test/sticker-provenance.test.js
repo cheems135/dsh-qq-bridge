@@ -14,6 +14,13 @@ assert(begin>=0&&end>begin);
 const sticker={type:'image',data:{sub_type:1,summary:'[动画表情]',file:'83c95914b8a6a4ce276015008fd85aaa.jpg'}};
 const picture={type:'image',data:{sub_type:0,summary:'[图片]'}};
 const caption=text=>({type:'text',data:{text}});
+test('QQ named and custom stickers are reactions, plain image names are not',()=>{
+  assert.equal(isStickerReactionPart(sticker),true);
+  assert.equal(isStickerReactionPart({type:'image',data:{sub_type:7,summary:'[菜狗]'}}),true);
+  assert.equal(isStickerReactionPart({type:'image',data:{sub_type:7,summary:'[对呀]'}}),true);
+  assert.equal(isStickerReactionPart({type:'image',data:{sub_type:0,summary:''}}),false);
+  assert.equal(isStickerReactionPart(picture),false);
+});
 
 function prepare({caption='',between='',stickerAge=86_000,account='current',group=false,originalSender='12345'}={}){
   const now=Date.now(),chat={key:group?'group:98765':'private:12345',kind:group?'group':'private',userId:'12345',isOwner:!group};

@@ -21,12 +21,13 @@ test('a zero-filled execution file preserves the original, skips the uncertain s
  assert.deepEqual(JSON.parse(readFileSync(file)),JSON.parse(readFileSync(file+'.last-good')));
 });
 
-test('restoring an earlier valid execution record retains history and holds unverified actions',t=>{
+test('restoring an earlier valid execution record retains history and holds unverified actions', t=>{
  const dir=mkdtempSync(join(tmpdir(),'bridge-life-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
  const file=join(dir,'life-execution.json'),store=lifeExecutionStorage(file);
- const jobs=[{id:'done',status:'completed'},{id:'pending',status:'paused',resume:true,steps:[{id:'send',idempotent:false,status:'unknown'}]}];
+ const jobs=[{id:'done',status:'completed'},{id:'pending',status:'paused',resume:true}];
  store.write({version:2,jobs});writeFileSync(file,'{}');
- const restored=store.read();assert.deepEqual(restored.jobs[0],jobs[0]);assert.equal(restored.jobs[1].status,'needs_reconcile');assert.equal(restored.jobs[1].resume,false);
+ const restored=store.read();assert.deepEqual(restored.jobs[0],jobs[0]);assert.equal(restored.jobs[1].status,'paused');// 无未核实操作的暂停任务恢复后仍可继续执行，只有带未核实步骤的才置 needs_reconcile 并挂起
+ assert.equal(restored.jobs[1].resume,true);
 });
 
 test('one corrupt calendar document cannot abort startup pruning', () => {

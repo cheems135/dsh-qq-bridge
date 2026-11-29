@@ -12,11 +12,11 @@ test('commands, another sender, sleep review, future arrivals and size limit kee
  assert.equal(selectIncomingBatch([row(1,[text('先说')]),row(2,[image])],1010,{...args,maxBytes:120}).length,1);
 });
 const source=readFileSync(new URL('../index.js',import.meta.url),'utf8');
-test('actual chat admission follow-up preserves running and queued turns, without cancelling the earlier request',()=>{
+test('actual chat admission follow-up interrupts the running turn and clears its pending admission',()=>{
  const start=source.indexOf('    const activeChat=chats.get(state.chats[key]?.sessionId);'),end=source.indexOf('    const carriesImage',start),block=source.slice(start,end);
- const queued={kind:'user',text:'先前的请求'},running={meta:{kind:'user',auditId:'first'}};const chat={inboundVersion:1,pendingTurns:[queued],turns:new Map([['turn',running]])};let cancels=0;
- vm.runInNewContext(block,{key:'private:1',chats:new Map([['session',chat]]),state:{chats:{'private:1':{sessionId:'session'}}},clearSilenceTimer(){},clearAfterTimer(){},ctx:{sessionController:{cancel(){cancels++}}},featureState:{audits:[{id:'first',status:'running'}]},log(){}});
- assert.equal(cancels,0);assert.equal(chat.inboundVersion,2);assert.equal(chat.pendingTurns[0],queued);assert.equal(chat.turns.get('turn'),running);
+ const queued={kind:'user',text:'先前的请求'},running={meta:{kind:'user',auditId:'first'}};const chat={inboundVersion:1,pendingTurns:[queued],turns:new Map([['turn',running]])};let cancels=0,saves=0;
+ vm.runInNewContext(block,{key:'private:1',chats:new Map([['session',chat]]),state:{chats:{'private:1':{sessionId:'session'}}},clearSilenceTimer(){},clearAfterTimer(){},ctx:{sessionController:{cancel(){cancels++}}},featureState:{audits:[{id:'first',status:'queued'}]},saveFeatures(){saves++},log(){}});
+ assert.equal(cancels,1);assert.equal(saves,1);assert.equal(chat.inboundVersion,2);assert.equal(chat.supersedingVersion,2);assert.equal(chat.pendingTurns.length,0);assert.equal(chat.turns.get('turn'),running);
 });
 test('real sticker segment parser supports Chinese colon and long saved names without exposing control text',()=>{
  const start=source.indexOf('  function burstSegments('),end=source.indexOf('\n  /**',start),fn=source.slice(start,end);

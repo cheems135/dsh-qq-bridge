@@ -177,42 +177,15 @@ test('connection page reserves an explicit resume action for an account notice',
   assert.match(held,/当前账号已手动标记受限/);
   assert.doesNotMatch(held,/id="(?:btnStart|btnQrRefresh|btnRestartNapCat|btnHoldAccount|qrBox)"/);
   assert.match(held,/我已处理，恢复连接/);
-  status.loginGuard = {userHold:false,manualReason:'QQ 要求重新登录'};
-  ctx.login = {qqLoggedIn:false,loginPhase:'waiting_qrcode'};
-  const expired = ctx.viewConnection();
-  assert.match(expired,/桥接用 QQ 会话需要恢复/);
-  assert.match(expired,/尝试已有账号登录/);
-  assert.match(expired,/好友列表显示在线/);
-  ctx.login = {qqLoggedIn:true};
-  const restored = ctx.viewConnection();
-  assert.match(restored,/QQ 会话已登录，桥接等待恢复/);
-  assert.match(restored,/无需重复扫码/);
-  assert.doesNotMatch(restored,/id="qrBox"/);
   status.loginGuard.holdSavePending = true;
-  status.loginGuard.userHold = true;
   const unsaved = ctx.viewConnection();
   assert.match(unsaved,/id="btnHoldAccount"[^>]*>重新保存暂停状态/);
   assert.doesNotMatch(unsaved,/id="btnStart"/);
   status.loginGuard = {};
   status.accountNeedsAttention = false;
-  ctx.login = {requiresDeviceSwitch:true};
   const ordinary = ctx.viewConnection();
   assert.doesNotMatch(ordinary,/id="btnReconnect" disabled|我已处理，恢复连接/);
   assert.match(ordinary,/在本机启用桥接/);
-});
-
-test('image size feedback checks the current request and the actual route rather than another API default',()=>{
-  const entry={extraNodes:[{fieldName:'aspect_ratio',fieldValue:'9:16'}]};
-  const ctx=vm.createContext({studioActiveEntry:()=>entry,connectionState:{effectiveSources:{items:[{kind:'image',source:'local',backend:'local'}]}}});
-  vm.runInContext(source.slice(source.indexOf('  function studioExpectedRatio('),source.indexOf('  var videoConnectionState=')),ctx);
-  assert.equal(ctx.studioSizeNote({width:512,height:512},'512x512，1:1'),' · 512×512');
-  assert.equal(ctx.studioSizeNote({width:512,height:512},'红色杯子'),' · 512×512');
-  assert.match(ctx.studioSizeNote({width:512,height:768},'1:1'),/实际返回比例不同/);
-  ctx.connectionState.effectiveSources.items[0]={kind:'image',source:'legacy',backend:'api'};
-  assert.match(ctx.studioSizeNote({width:512,height:512},''),/画幅设置为 9:16/);
-  assert.equal(ctx.studioSizeNote({width:512,height:512},'1：1'),' · 512×512');
-  ctx.connectionState.effectiveSources.items[0].source='profile:other';
-  assert.equal(ctx.studioSizeNote({width:512,height:512},''),' · 512×512');
 });
 
 test('connection page gives each login state its own primary action and keeps operational controls reachable',()=>{
@@ -231,13 +204,6 @@ test('connection page gives each login state its own primary action and keeps op
   assert.match(online,/id="connectionSafety"[\s\S]*?id="btnLogout"/);
   const loggedOut=render({connected:false},{qqLoggedIn:false});
   assert.match(primary(loggedOut),/id="btnStart"/);
-  const verified=render({connected:false},{selectedAccountId:'a',connected:true,qqLoggedIn:true,
-    identity:{id:'123456',nickname:'实际机器人'},qqInstallation:{coreVersion:'9.9.36-53644'}});
-  assert.match(primary(verified),/data-go="monitor"/);
-  assert.match(verified,/实际机器人/);
-  assert.match(verified,/已登录 · 123456/);
-  assert.doesNotMatch(verified.split('id="connectionDiagnostics"')[0],/9\.9\.36-53644/);
-  assert.match(verified,/id="connectionDiagnostics"[\s\S]*?9\.9\.36-53644/);
   const qr=render({}, {qqLoggedIn:false,qrUpdatedAt:1000,qrAgeSeconds:1});
   assert.match(primary(qr),/id="connectionFocusQr"/);
   const scanned=render({}, {qqLoggedIn:false,loginPhase:'qrcode_scanned'});

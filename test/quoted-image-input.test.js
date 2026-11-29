@@ -53,7 +53,7 @@ test('Pro receives a text observation from the same provider and Flash retains i
  for(const fail of [false,true]){
   const input=[question,image];let calls=0;
   const observation=await adaptQqVisionInput(input,route,question.text,async(_system,parts,_limit,selected)=>{
-    calls++;assert.deepEqual(selected,{provider:route.provider,model:'deepseek-flash'});assert.equal(parts[1],image);
+    calls++;assert.deepEqual(selected,{provider:route.provider,model:'deepseek-flash',reasoningEffort:'off'});assert.equal(parts[1],image);
     if(fail)throw Error('unavailable');return '4827';
   });
   assert.equal(calls,1);assert.deepEqual(input,[question,observation]);assert.equal(observation.type,'text');assert.equal(observation.text.includes('4827'),!fail);

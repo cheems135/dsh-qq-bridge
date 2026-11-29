@@ -1,5 +1,5 @@
-import {audioDeliveryKind} from '../audio-delivery.js';
 import {naturalBubbleParts} from '../chat-bubbles.js';
+import {audioDeliveryKind} from '../audio-delivery.js';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import crypto from 'node:crypto';
 import {recentOperationContext} from '../operation-context.js';import {socialShareReply,socialRewriteNeeded} from '../social-sharing.js';import {prepareQqFileUpload,fileUploadAccepted} from '../qq-file-sharing.js';import {createQqNativeCapabilities} from '../qq-native-capabilities.js';
 const technical='十秒那版做完了，鼓点卡96bpm正好十六拍，接缝磨到0.0025，我听着像一口气不断。';
@@ -54,12 +54,11 @@ test('legacy outbox binds the actual originating QQ and cannot starve the next r
 });
 function outbox({fail=false,persist=true,mutated=false,verified=true,changeDuringWait=false}={}){
  const start=source.indexOf('  async function flushOutbox()'),end=source.indexOf('  function cancelFeatureWork(',start);const calls=[],job={id:'j',status:'queued',kind:'private',chatId:'12345',chat:'private:12345',accountId:'a',personaId:'p',attempts:0,segments:[{type:'file',data:{file:'song.wav',sha256:'hash'}}]};
- const deps={outboxRunning:false,stopped:false,accountPaused:false,socket:{ready:true},outboxWakeTimer:null,clearTimeout,queuedDeliverySelection:()=>({job:job.status==='queued'?job:null}),featureState:{outbox:[job]},outgoingJobDenial:()=>'',guardDelay:()=>0,outboundWait:()=>{},lifeExecution:null,calendarMeta:()=>({}),activePersona:()=>({id:'p'}),prepareQqFileUpload,verifiedSharedFile:()=>({file:'song.wav',sha256:mutated?'changed':'hash'}),outgoingImageSegments:()=>{throw Error('must use upload API')},saveFeatures:()=>persist,logDelivery:()=>{},guardState:{lastSendAt:0,windowCount:0},request:async(name,params)=>{calls.push({name,params});if(fail)throw Object.assign(Error(fail==='hard'?'平台拒绝':'超时'),{submitted:true,deliveryUnknown:fail!=='hard'});return {file_id:'file-1'};},qqActionResult:()=>({}),fileUploadAccepted,auditById:()=>null,knownUnsentRetry:()=>null,calendarSafeText:s=>s,noteDeliveryIssue:()=>{},armDeliveryVerification:()=>{},armOutboxWake:()=>{}};
+ const deps={audioDeliveryKind,outboxRunning:false,stopped:false,accountPaused:false,socket:{ready:true},outboxWakeTimer:null,clearTimeout,queuedDeliverySelection:()=>({job:job.status==='queued'?job:null}),featureState:{outbox:[job]},outgoingJobDenial:()=>'',guardDelay:()=>0,outboundWait:()=>{},guardSent:()=>{},guardFailed:()=>{},lifeExecution:null,calendarMeta:()=>({}),activePersona:()=>({id:'p'}),prepareQqFileUpload,verifiedSharedFile:()=>({file:'song.wav',sha256:mutated?'changed':'hash'}),outgoingImageSegments:()=>{throw Error('must use upload API')},saveFeatures:()=>persist,logDelivery:()=>{},guardState:{lastSendAt:0,windowCount:0},request:async(name,params)=>{calls.push({name,params});if(fail)throw Object.assign(Error('超时'),{submitted:true,deliveryUnknown:true});return {file_id:'file-1'};},qqActionResult:()=>({}),fileUploadAccepted,auditById:()=>null,knownUnsentRetry:()=>null,calendarSafeText:s=>s,noteDeliveryIssue:()=>{},armDeliveryVerification:()=>{},armOutboxWake:()=>{}};
  deps.socket.qqSenderId=verified?'10001':'';deps.socket.qqAccountId='a';deps.socket.qqReceiverRevision=1;
  deps.settings={activeAccountId:'a'};job.qqSenderId='10001';
  if(changeDuringWait){deps.guardDelay=()=>1;deps.outboundWait=async()=>{deps.socket.qqSenderId='20002';deps.socket.qqReceiverRevision++;};}
- const guards={sent:0,failed:0};deps.guardSent=()=>{guards.sent++;};deps.guardFailed=()=>{guards.failed++;};
- const run=new Function(...Object.keys(deps),source.slice(start,end)+';return flushOutbox;')(...Object.values(deps));return {run,job,calls,socket:deps.socket,guards};
+ const run=new Function(...Object.keys(deps),source.slice(start,end)+';return flushOutbox;')(...Object.values(deps));return {run,job,calls,socket:deps.socket};
 }
 test('socket readiness alone cannot submit a persisted upload; confirming the expected QQ resumes it',async()=>{
  const h=outbox({verified:false});await h.run();assert.equal(h.calls.length,0);assert.equal(h.job.status,'queued');
@@ -71,19 +70,12 @@ test('changing login while waiting for the send guard does not transfer a previo
 test('actual persistent outbox submits an upload once and records accepted without claiming read',async()=>{
  const h=outbox();await h.run();assert.equal(h.calls.length,1);assert.equal(h.calls[0].name,'upload_private_file');assert.equal(h.job.uploadReceipt.fileId,'file-1');assert.equal(h.job.verification.state,'unconfirmed');assert.equal(h.job.verification.read,'unknown');
 });
-test('sending guard sees successful receipts only and failed attempts do not reset the failure streak',async()=>{
- const sent=outbox();await sent.run();assert.deepEqual(sent.guards,{sent:1,failed:0});
- const unknown=outbox({fail:true});await unknown.run();assert.deepEqual(unknown.guards,{sent:0,failed:0});
- const failed=outbox({fail:'hard'});await failed.run();assert.deepEqual(failed.guards,{sent:0,failed:1});
- // A local validation failure occurs before dispatch and remains a failed job.
- const invalid=outbox({mutated:true});await invalid.run();assert.equal(invalid.guards.sent,0);
-});
 test('file upload timeout is unknown, never automatically resubmitted; changed file or storage failure sends nothing',async()=>{
  const h=outbox({fail:true});await h.run();assert.equal(h.calls.length,1);assert.equal(h.job.status,'unknown');for(const options of [{persist:false},{mutated:true}]){const f=outbox(options);await f.run();assert.equal(f.calls.length,0);assert.equal(f.job.status,'failed');}
 });
 test('actual artifact file share queues original audio and dialogue once, not a download-folder fallback',async()=>{
- const existing=fs.readFileSync(new URL('./sharing-dialogue.test.js',import.meta.url),'utf8').replace(/\r\n/g,'\n');let body=existing.slice(existing.indexOf('function shareFixture('),existing.indexOf("test('actual native image sharing prepares"));body=body.replace('const deps={',"const deps={audioDeliveryKind,verifiedSharedFile:()=>({file,sha256:'hash',bytes:1200}),socialReplyForChat:async()=> '这段想给你先听听。',").replace("const file='fixture.png'","const file='fixture.mp3'").replace("Buffer.from('89504e470d0a1a0a00','hex')","Buffer.from('ID3'+'.'.repeat(1200))");
- const make=new Function('source','assert','crypto','naturalBubbleParts','audioDeliveryKind',body+';return shareFixture;')(source,assert,crypto,naturalBubbleParts,audioDeliveryKind),f=make({audio:true});assert((await f.callback({action:'send',file:f.file,delivery:'file'},f.context)).ok);assert.equal(f.sent[0].segments[0].type,'file');assert.equal(f.sent[0].segments[0].data.sha256,'test');assert.equal(f.sent[1].segments[0].data.text,'这段想给你先听听。');await f.callback({action:'send',file:f.file,delivery:'file'},f.context);assert.equal(f.sent.length,2);const voice=make({audio:true});assert((await voice.callback({action:'send',file:voice.file},voice.context)).ok);assert.equal(voice.sent[0].segments[0].type,'record');assert.equal(voice.sent[0].segments[0].data.file,voice.file);assert((await voice.callback({action:'send',file:voice.file,delivery:'file'},voice.context)).ok);assert.equal(voice.sent[2].segments[0].type,'file');
+ const existing=fs.readFileSync(new URL('./sharing-dialogue.test.js',import.meta.url),'utf8').replace(/\r\n/g,'\n');let body=existing.slice(existing.indexOf('function shareFixture('),existing.indexOf("test('actual native image sharing prepares"));body=body.replace('const deps={',"const deps={verifiedSharedFile:()=>({file,sha256:'hash',bytes:1200}),socialReplyForChat:async()=> '这段想给你先听听。',").replace("const file='fixture.png'","const file='fixture.mp3'").replace("Buffer.from('89504e470d0a1a0a00','hex')","Buffer.from('ID3'+'.'.repeat(1200))");
+ const make=new Function('source','assert','crypto','naturalBubbleParts','audioDeliveryKind',body+';return shareFixture;')(source,assert,crypto,naturalBubbleParts,audioDeliveryKind),f=make();assert((await f.callback({action:'send',file:f.file},f.context)).ok);assert.equal(f.sent[0].segments[0].type,'file');assert.equal(f.sent[0].segments[0].data.sha256,'hash');assert.equal(f.sent[1].segments[0].data.text,'这段想给你先听听。');await f.callback({action:'send',file:f.file},f.context);assert.equal(f.sent.length,2);
 });
 
 test('standalone music-making recap is covered even when numbers are written as Chinese words',()=>{

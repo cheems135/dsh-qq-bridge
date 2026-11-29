@@ -18,7 +18,7 @@ test('all saved scene selections survive settings normalization and review',()=>
  assert.equal(voiceExtras({emotion:'crying+afraid'}).emotion,'crying+afraid');
  assert.equal(voiceExtras({emotion:'invalid-scene'}).emotion,'auto');
 });
-test('actual host preserves marked scene, no cached ordinary recording replaces it',async()=>{
+test('actual host preserves marked scene, no cached ordinary recording replaces it', async()=>{
  const h=host();const line='今天我想早点休息。';
  await h.synthesize(line,'private:test',{emotionHint:'刚睡醒'});
  await h.synthesize(line,'private:test',{emotionHint:'电话里'});

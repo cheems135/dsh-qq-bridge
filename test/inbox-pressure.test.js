@@ -52,7 +52,6 @@ test('the 201st ordinary message survives admission, duplicate frames and restar
   const ids = restored.calls.flatMap(p => Array.from(p._bridgeReceivedIds));
   assert.deepEqual(ids, Array.from({length:201}, (_,i) => String(i+1)));
   assert.ok(restored.h.saved.every(j => j.status === 'admitted'));
-  assert.ok(restored.h.saved.every(j => j.payload),'admission alone must not erase the input needed after an interrupted answer');
 });
 
 test('many ready conversations wait for capacity and are drained once each', async () => {

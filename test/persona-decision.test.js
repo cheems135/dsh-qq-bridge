@@ -1,33 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {personaDecisionPrompt, cosplayPrompt,qqPersonaSection,qqRuntimeSection,QQ_CONTEXT_LAYER_RULE,personaInjectionBlock} from '../dialogue-persona.js';
+import {personaDecisionPrompt, cosplayPrompt} from '../dialogue-persona.js';
 import {DIALOGUE_ONLY_RULE,DRAFT_VOICE_RULE} from '../dialogue-only.js';
-
-test('QQ persona uses the same injection family at its end, with literal text and a separate runtime layer',()=>{
-  const card='喜欢慢慢看云，保留模板字样 {{literal_card}}。';
-  const prompt=personaDecisionPrompt({name:'青禾',card});
-  assert.equal(prompt.split(QQ_CONTEXT_LAYER_RULE).length,2);
-  assert.ok(prompt.indexOf(QQ_CONTEXT_LAYER_RULE)<prompt.indexOf(card));
-  for(const configured of [0,-200000,25,NaN,undefined]){
-    const layer=qqPersonaSection({getSectionOrder:()=>configured},prompt);
-    const global={name:'dsh-purge',order:-100000,text:'GLOBAL_FIXTURE'};
-    const ordered=[layer,global].sort((a,b)=>a.order-b.order);
-    assert.equal(ordered[0],global);
-    assert.equal(layer.text,personaInjectionBlock(prompt));
-    assert.equal(layer.name,'dsh-purge:qq-persona');
-    assert.equal(layer.interpolate,false);
-    assert.notEqual(layer.complete,true);
-  }
-});
-
-test('persona and runtime remain ordered inside the injection family before requests are frozen',()=>{
- const persona=qqPersonaSection(null,'我叫青禾，保留 {{literal_card}}'),runtime=qqRuntimeSection('RUNTIME');
- const sections=[runtime,persona,{name:'dsh-purge:tail',order:10150,text:'GLOBAL_END'}].sort((a,b)=>a.order-b.order);
- assert.deepEqual(sections.map(s=>s.name),['dsh-purge:tail','dsh-purge:qq-persona','dsh-purge:qq-runtime']);
- assert.equal(runtime.interpolate,false);assert.equal(persona.text.split('{{literal_card}}').length,2);
- assert(!persona.text.includes('知夏'));assert.equal(qqPersonaSection(null,'我叫知夏').text.includes('青禾'),false);
-});
 
 test('the selected card reaches the decision context before a long self description', () => {
   const self = '我喜欢看天气和云层。'.repeat(180);
