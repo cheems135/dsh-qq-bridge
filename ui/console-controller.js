@@ -5473,7 +5473,7 @@ function mountCompanionConstellation(stage,graph,{search='',showEvents=false,onS
   function mergeDisplaySlots(input){
     var rows=[];
     (input||[]).forEach(function(slot){
-      var previous=rows.at(-1),same=previous&&Number(previous.end)===Number(slot.start)&&String(previous.activity||'').trim()===String(slot.activity||'').trim()&&String(previous.taskKind||'')===String(slot.taskKind||'')&&Boolean(previous.offline)===Boolean(slot.offline)&&Boolean(previous.planOnly)===Boolean(slot.planOnly)&&JSON.stringify(previous.groupIds||[])===JSON.stringify(slot.groupIds||[])&&String(previous.leaveWhen||'')===String(slot.leaveWhen||'');
+      var previous=rows.at(-1),same=previous&&Number(previous.end)===Number(slot.start)&&String(previous.activity||'').trim()===String(slot.activity||'').trim()&&String(previous.taskKind||'')===String(slot.taskKind||'')&&String(previous.phase||'')===String(slot.phase||'')&&Boolean(previous.offline)===Boolean(slot.offline)&&Boolean(previous.planOnly)===Boolean(slot.planOnly)&&JSON.stringify(previous.groupIds||[])===JSON.stringify(slot.groupIds||[])&&String(previous.leaveWhen||'')===String(slot.leaveWhen||'');
       if(same){previous.end=slot.end;previous.endClock=slot.endClock;previous._displaySlots.push(slot);if(slot.state==='current')previous.state='current';}
       else rows.push({...slot,_displaySlots:[slot]});
     });
