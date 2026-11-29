@@ -6,6 +6,202 @@ import {randomBytes} from 'node:crypto';
 import {createDesktopStartupHealth} from './desktop-startup-health.js';
 
 const qqBuildPattern=/^\d{1,4}(?:\.\d{1,5}){2}[.-]\d{1,9}$/;
+const qqClientFolder='qq-client';
+const qqClientDataFolder='qq-client-data';
+const qqClientInjectionFiles=Object.freeze(['winmm.dll','snowcat-boot.js']);
+
+function winRelative(parent,child){
+ try{
+  const value=path.win32.relative(parent,child);
+  return value && !value.startsWith('..') && !path.win32.isAbsolute(value) ? value : '';
+ }catch{return '';}
+}
+
+function isBridgePath(dir,file){
+ return !!winRelative(dir,file);
+}
+
+function versionParts(value){
+ const match=String(value||'').match(/(\d+)\.(\d+)\.(\d+)(?:[.-](\d+))?/);
+ return match ? match.slice(1).map(Number) : [];
+}
+
+function compareBuilds(a,b){
+ const left=versionParts(a),right=versionParts(b);
+ for(let i=0;i<Math.max(left.length,right.length);i++){
+  const delta=(left[i]||0)-(right[i]||0);
+  if(delta)return delta;
+ }
+ return 0;
+}
+
+function readClientBuild(root,io=fs){
+ try{
+  const config=JSON.parse(String(io.readFileSync(path.join(root,'versions','config.json'),'utf8')).replace(/^\uFEFF/,''));
+  return qqBuildPattern.test(config?.curVersion) ? config.curVersion : '';
+ }catch{return '';}
+}
+
+function hasClientInjection(root,io=fs){
+ return io.existsSync(path.join(root,'winmm.dll')) && io.existsSync(path.join(root,'napcat.mjs'));
+}
+
+function readRunningQQPaths(run=spawnSync){
+ const script=String.raw`
+  [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+  Get-CimInstance Win32_Process -Filter "Name='QQ.exe'" |
+    Where-Object { $_.ExecutablePath } |
+    Select-Object -ExpandProperty ExecutablePath -Unique |
+    ConvertTo-Json -Compress
+ `;
+ const result=run('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{
+  windowsHide:true,encoding:'utf8',timeout:5000,
+ });
+ if(result.status!==0)return [];
+ try{
+  const value=JSON.parse(String(result.stdout||'[]').trim()||'[]');
+  return (Array.isArray(value)?value:[value]).map(String).filter(Boolean);
+ }catch{return [];}
+}
+
+function readDesktopShortcutQQPaths(run=spawnSync){
+ if(process.platform!=='win32')return [];
+ const script=String.raw`
+  [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+  $ws=New-Object -ComObject WScript.Shell
+  $out=@()
+  foreach($dir in @([Environment]::GetFolderPath('Desktop'),[Environment]::GetFolderPath('CommonDesktopDirectory'))){
+    if(!(Test-Path -LiteralPath $dir)){continue}
+    Get-ChildItem -LiteralPath $dir -Filter *.lnk -ErrorAction SilentlyContinue | ForEach-Object {
+      try{
+        $link=$ws.CreateShortcut($_.FullName)
+        if($link.TargetPath -and $link.TargetPath -match '(?i)QQ\.exe$'){$out+=$link.TargetPath}
+      }catch{}
+    }
+  }
+  @($out)|ConvertTo-Json -Compress
+ `;
+ const result=run('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{
+  windowsHide:true,encoding:'utf8',timeout:8000,
+ });
+ if(result.status!==0)return [];
+ try{
+  const value=JSON.parse(String(result.stdout||'[]').trim()||'[]');
+  return (Array.isArray(value)?value:[value]).map(String).filter(Boolean);
+ }catch{return [];}
+}
+
+function desktopQQCandidates(options={},dir='',run=spawnSync,exists=fs.existsSync){
+ const values=[];
+ const add=value=>{ if(typeof value==='string'&&value.trim())values.push(value.trim()); };
+ for(const file of readRunningQQPaths(run))add(file);
+ try{ add(options.getQQPath?.()); }catch{}
+ add(readRegisteredQQPath(run,exists));
+ for(const file of readDesktopShortcutQQPaths(run))add(file);
+ const programFiles=process.env.ProgramFiles||'C:\\Program Files';
+ const programFilesX86=process.env['ProgramFiles(x86)']||'C:\\Program Files (x86)';
+ const localPrograms=path.win32.join(process.env.LOCALAPPDATA||'', 'Programs','Tencent','QQ');
+ add(path.win32.join(programFiles,'Tencent','QQNT','QQ.exe'));
+ add(path.win32.join(programFilesX86,'Tencent','QQNT','QQ.exe'));
+ add(path.win32.join(localPrograms,'QQ.exe'));
+ return [...new Set(values)].filter(file=>{
+  if(!path.win32.isAbsolute(file)||path.win32.basename(file).toLowerCase()!=='qq.exe'||!exists(file))return false;
+  return !isBridgePath(dir,file);
+ });
+}
+
+export function selectDesktopQQClient({options={},dir='',run=spawnSync,exists=fs.existsSync,io=fs}={}){
+ const running=new Set(readRunningQQPaths(run).map(file=>path.win32.normalize(file)));
+ const candidates=desktopQQCandidates(options,dir,run,exists).map(file=>{
+  const build=readClientBuild(path.win32.dirname(file),io);
+  return {file,build,injected:hasClientInjection(path.win32.dirname(file),io),running:running.has(path.win32.normalize(file))};
+ });
+ const usable=candidates.filter(item=>!item.injected||!candidates.some(other=>!other.injected));
+ let best=null;
+ for(const item of usable){
+  if(!best)best=item;
+  else{
+   const buildDelta=compareBuilds(item.build,best.build);
+   const rank=Number(item.injected)-Number(best.injected);
+   const runningRank=Number(item.running)-Number(best.running);
+   if(buildDelta>0||(buildDelta===0&&(rank<0||(rank===0&&runningRank>0))))best=item;
+  }
+ }
+ return best?.file||'';
+}
+
+function copyQQClientFilter(source){
+ const skippedDirs=new Set(['cache','logs','data',qqClientDataFolder]);
+ const skippedFiles=new Set(['winmm.dll','napcat.mjs','snowcat-boot.js','launch-qq.ps1','snowcat-launch.bat','launcher.bat','launcher-user.bat','qq-run.log','nc-boot.log','debug.log','beacon_report.log','guild1.db','guild1.db-shm','guild1.db-wal']);
+ return file=>{
+  const name=path.win32.basename(file).toLowerCase();
+  if(skippedFiles.has(name)||skippedDirs.has(name))return false;
+  try{
+   if(fs.statSync(file).isDirectory()&&skippedDirs.has(name))return false;
+  }catch{}
+  return true;
+ };
+}
+
+function installQQClientInjection(dir,target,io=fs){
+ for(const name of qqClientInjectionFiles){
+  const from=path.join(dir,name),to=path.join(target,name);
+  if(!io.existsSync(from))throw Error('桥接缺少 NapCat 注入文件：'+name);
+  if(io.existsSync(to)){
+   try{
+    const source=io.readFileSync(from),current=io.readFileSync(to);
+    if(source.length===current.length&&source.equals(current))continue;
+   }catch{}
+  }
+  io.mkdirSync(path.dirname(to),{recursive:true});
+  io.writeFileSync(to,io.readFileSync(from));
+ }
+}
+
+function isLowIntegrity(target,run=spawnSync){
+ if(process.platform!=='win32')return false;
+ const inspect=run('icacls',[target],{windowsHide:true,encoding:'utf8',timeout:5000});
+ if(inspect.status!==0)return false;
+ return /Low Mandatory Level|低.*强制|低.*完整/i.test(String(inspect.stdout||''));
+}
+
+function ensureClientIntegrity(target,run=spawnSync){
+ if(!isLowIntegrity(target,run))return;
+ const set=run('icacls',[target,'/setintegritylevel','(OI)(CI)M'],{windowsHide:true,encoding:'utf8',timeout:15000});
+ if(set.status!==0)throw Error('设置桥接客户端完整性级别失败：'+String(set.stderr||set.stdout||'').trim());
+}
+
+async function copyQQClient({source,target,dir,io=fs,copyImpl=fs.promises.cp,run=spawnSync}){
+ const sourceRoot=path.win32.dirname(source);
+ try{
+  io.rmSync(target,{recursive:true,force:true});
+  io.mkdirSync(target,{recursive:true});
+  ensureClientIntegrity(target,run);
+  await copyImpl(sourceRoot,target,{recursive:true,force:true,filter:copyQQClientFilter(sourceRoot)});
+  installQQClientInjection(dir,target,io);
+ }catch(error){
+  throw Error('复制桌面QQ客户端失败：'+(error?.message||error));
+ }
+}
+
+export async function prepareBridgeQQClient({dir,options={},io=fs,run=spawnSync,exists=fs.existsSync,copyImpl=fs.promises.cp}={}){
+ if(!dir)throw Error('缺少 QQ 桥接保存目录');
+ const targetRoot=path.join(dir,qqClientFolder),targetExe=path.join(targetRoot,'QQ.exe');
+ const fallback=()=>{try{return options.getQQPath?.()||'';}catch{return '';}};
+ const source=selectDesktopQQClient({options,dir,run,exists,io});
+ if(!source){
+  return {path:fallback(),source:'',target:targetRoot,copied:false,reason:'no-desktop-client'};
+ }
+ if(isBridgePath(dir,source)){
+  const bundled=path.join(dir,'QQ.exe');
+  return {path:exists(bundled)?bundled:targetExe,source,target:targetRoot,copied:false,reason:'bundled-client'};
+ }
+ const sourceBuild=readClientBuild(path.win32.dirname(source),io),targetBuild=readClientBuild(targetRoot,io);
+ const needsCopy=!exists(targetExe)||!sourceBuild||!targetBuild||compareBuilds(sourceBuild,targetBuild)>0||isLowIntegrity(targetRoot,run);
+ if(needsCopy)await copyQQClient({source,target:targetRoot,dir,io,copyImpl,run});
+ else installQQClientInjection(dir,targetRoot,io);
+ return {path:targetExe,source,target:targetRoot,copied:needsCopy,reason:needsCopy?'copied':'current'};
+}
 
 function loopbackAddress(address) {
  const normalized=String(address||'').toLowerCase().replace(/^::ffff:/,'');
@@ -90,12 +286,15 @@ export function createQQStartupRuntimeReader(readRecord, currentProfile, current
  };
 }
 
-export function desktopLaunchPlan({dir,qq,custom='',qqPath,env=process.env},exists=fs.existsSync){
+export function desktopLaunchPlan({dir,qq,custom='',qqPath,qqDataDir='',env=process.env},exists=fs.existsSync){
  if(!/^\d{5,12}$/.test(String(qq)))throw Error('请先配置本机QQ账号');
  const native=path.join(dir,'NapCatWinBootMain.exe'),hook=path.join(dir,'NapCatWinBootHook.dll'),snowcat=path.join(dir,'snowcat-launch.bat');
  const file=custom||(exists(native)?native:exists(path.join(dir,'launcher-user.bat'))?path.join(dir,'launcher-user.bat'):exists(snowcat)?snowcat:path.join(dir,'launcher.bat'));
  if(!exists(file))throw Error('没有找到电脑NapCat启动器');
- const common={cwd:dir,windowsHide:true,detached:false,env:{...env,NAPCAT_PATCH_PACKAGE:path.join(dir,'qqnt.json'),NAPCAT_LOAD_PATH:path.join(dir,'loadNapCat.js'),NAPCAT_INJECT_PATH:hook,NAPCAT_LAUNCHER_PATH:native,NAPCAT_MAIN_PATH:path.join(dir,'napcat.mjs')}};
+ const clientEnv={};
+ if(typeof qqPath==='string'&&qqPath)clientEnv.DSH_QQ_CLIENT_EXE=qqPath;
+ if(typeof qqDataDir==='string'&&qqDataDir)clientEnv.DSH_QQ_CLIENT_DATA=qqDataDir;
+ const common={cwd:dir,windowsHide:true,detached:false,env:{...env,...clientEnv,NAPCAT_PATCH_PACKAGE:path.join(dir,'qqnt.json'),NAPCAT_LOAD_PATH:path.join(dir,'loadNapCat.js'),NAPCAT_INJECT_PATH:hook,NAPCAT_LAUNCHER_PATH:native,NAPCAT_MAIN_PATH:path.join(dir,'napcat.mjs')}};
  if(path.basename(file).toLowerCase()==='napcatwinbootmain.exe'){
   if(!qqPath||!exists(qqPath)||!exists(hook))throw Error('没有找到本机QQ程序或NapCat注入组件');
   return{file,args:[qqPath,hook,'-q',String(qq)],options:common};
@@ -142,9 +341,13 @@ export function readRegisteredQQPath(run=spawnSync, exists=fs.existsSync) {
   [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
   $roots=@('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\QQ',
     'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\QQ',
-    'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\QQ')
+    'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\QQ',
+    'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\QQNT',
+    'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\QQNT',
+    'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\QQNT')
   foreach($root in $roots){
     $value=Get-ItemPropertyValue -LiteralPath $root -Name UninstallString -ErrorAction SilentlyContinue
+    if(!$value){$value=Get-ItemPropertyValue -LiteralPath $root -Name DisplayIcon -ErrorAction SilentlyContinue}
     if($value){$value}
   }
  `;
@@ -153,7 +356,8 @@ export function readRegisteredQQPath(run=spawnSync, exists=fs.existsSync) {
  });
  if(result.status!==0)return '';
  for(const value of String(result.stdout||'').split(/\r?\n/)){
-  const match=value.trim().match(/^"([^"]+\.exe)"|^(.+?\.exe)(?:\s|$)/i);
+  const cleaned=value.trim().replace(/,\d+$/,'');
+  const match=cleaned.match(/^"([^"]+\.exe)"|^(.+?\.exe)(?:\s|$)/i);
   const uninstall=match&&(match[1]||match[2]);
   if(!uninstall||!/^[a-z]:[\\/]/i.test(uninstall))continue;
   const candidate=path.win32.join(path.win32.dirname(uninstall),'QQ.exe');
@@ -193,7 +397,9 @@ export function createDesktopNapCat(options){
  let starting=null, lastLaunch=null, registeredPath='', checkedRegistryAt=0;
  const account=()=>{const qq=String(options.getAccount()||'');if(!/^\d{5,12}$/.test(qq))throw Error('无法确定当前机器人账号');return qq;};
  const launcher=()=>{const custom=options.getLauncher?.();if(custom)return custom;const dir=options.getDir(),native=path.join(dir,'NapCatWinBootMain.exe');return io.existsSync(native)?native:io.existsSync(path.join(dir,'launcher-user.bat'))?path.join(dir,'launcher-user.bat'):io.existsSync(path.join(dir,'snowcat-launch.bat'))?path.join(dir,'snowcat-launch.bat'):path.join(dir,'launcher.bat');};
- function qqPath(){
+ const clientRoot=()=>path.join(options.getDir(),qqClientFolder);
+ const clientData=()=>path.join(options.getDataDir(),qqClientDataFolder);
+ function configuredQQPath(){
   const configured=options.getQQPath?.();
   if(configured&&io.existsSync(configured))return configured;
   const now=Date.now();
@@ -204,9 +410,21 @@ export function createDesktopNapCat(options){
   const candidates=[registeredPath,path.join(process.env.ProgramFiles||'C:/Program Files','Tencent','QQNT','QQ.exe'),
    path.join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)','Tencent','QQNT','QQ.exe')].filter(Boolean);
   for(const p of candidates)if(io.existsSync(p))return p;
+  return '';
+ }
+ function qqPath(){
+  const copied=path.join(clientRoot(),'QQ.exe');
+  if(io.existsSync(copied))return copied;
+  const configured=configuredQQPath();
+  if(configured)return configured;
   throw Error('没有找到本机QQ安装路径');
  }
  const installation=createQQInstallationReader(qqPath,io,options.readFileVersion);
+ async function prepareClient(){
+  const result=await prepareBridgeQQClient({dir:options.getDir(),options:{getQQPath:configuredQQPath},io,run,exists:p=>io.existsSync(p)});
+  if(!result.path)throw Error('没有找到桌面QQ客户端，也没有可用的桥接QQ客户端');
+  return result;
+ }
  const health=createDesktopStartupHealth({dataDir:options.getDataDir(),installation,getExe:qqPath,getLauncher:launcher,
   getDir:options.getDir,getAccount:options.getAccount,getProfile:()=>options.getAccountId?.()||'',io,probe:options.probeStartupDialog});
  const readStartupRuntime=createQQStartupRuntimeReader(()=>{
@@ -218,9 +436,9 @@ export function createDesktopNapCat(options){
  }
  async function startOnce(requestScope){
   const profileAtLaunch=options.getAccountId?.()||'';
-  const dir=options.getDir(),qq=account(),file=launcher(),native=/NapCatWinBootMain\.exe$/i.test(file);
+  const dir=options.getDir(),qq=account(),file=launcher();
   const build=installation(),setupKey=health.key();
-  const plan=desktopLaunchPlan({dir,qq,custom:options.getLauncher?.()||'',qqPath:native?qqPath():undefined},p=>io.existsSync(p));
+  const plan=desktopLaunchPlan({dir,qq,custom:options.getLauncher?.()||'',qqPath:qqPath(),qqDataDir:clientData()},p=>io.existsSync(p));
   ensureDesktopWebuiConfig(dir,io);
   rememberDesktopAutoLogin(dir,qq,io);
   const log=path.join(options.getCacheDir?.()||options.getDataDir(),'napcat-desktop.log');io.mkdirSync(path.dirname(log),{recursive:true});
@@ -237,6 +455,7 @@ export function createDesktopNapCat(options){
   if(starting)return starting;
   const requestScope=options.getLaunchScope?.();
   starting=(async()=>{
+   await prepareClient();
    const fault=await health.check({manual:manualVerification});
    if(options.getLaunchScope?.()!==requestScope)throw Error('账号或连接状态已改变，本次启动已取消');
    if(fault)throw Object.assign(Error('桥接启动的 QQ 报告文件已损坏。请核对当前 QQ 与连接组件版本。'),{code:fault});
