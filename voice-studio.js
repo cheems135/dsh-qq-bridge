@@ -218,7 +218,7 @@ import {writeFileSync as _writeTmp,readFileSync as _readTmp,existsSync as _exist
  *  失败不抛错，退回原始音频，只在返回值里标注 fx 未生效。 */
 function sceneShaped(bytes,fx,label){
  if(!fx||!Object.keys(fx).length)return bytes;
- const py=process.env.DSH_SCENE_PYTHON||SCENE_RUNTIME.scoreSingingPythonPath||'/root/projects/.dsh/tools/qq-bridge-mobile-media/bin/python';
+ const py=process.env.DSH_SCENE_PYTHON||SCENE_RUNTIME.scoreSingingPythonPath||join(process.env.QQ_BRIDGE_PROJECTS||join(homedir(),'projects'),'.dsh/tools/qq-bridge-mobile-media/bin/python');
  const script=fileURLToPath(new URL('./tools/scene-fx.py',import.meta.url));
  if(!_existsTmp(py))return bytes;
  const ffmpeg=process.env.DSH_FFMPEG||SCENE_RUNTIME.ffmpegPath||'/usr/bin/ffmpeg';
