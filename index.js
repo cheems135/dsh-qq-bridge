@@ -9822,7 +9822,10 @@ export function apply(ctx, rawConfig) {
     content.conversationIntent=stickerClarification?'repair':next.intent;saveFeatures();
   }
   let installedMediaRuntime={};
-  try{installedMediaRuntime=JSON.parse(readFileSync(runtimeFile,'utf8'));}catch{}
+  // Media runtime paths are install-specific; allow a portable placeholder
+  // instead of a hard-coded home directory and keep local resolution stable.
+  const runtimeBase=process.env.QQ_BRIDGE_PROJECTS||join(homedir(),'projects');
+  try{installedMediaRuntime=JSON.parse(readFileSync(runtimeFile,'utf8').replaceAll('${QQ_BRIDGE_PROJECTS}',runtimeBase));}catch{}
   let websiteReader=null;
   async function prepareWebsiteContext(chat,content){
     if(!content.nativePersona)content.unshift({type:'text',text:recipientIdentity(chat.key,settings)});
