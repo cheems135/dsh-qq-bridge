@@ -13,15 +13,17 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
+import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
 const CACHE = join(ROOT, '.cache', 'fx-lab');
-const SETTINGS = '/root/projects/.dsh/im-bridge-mobile/settings.json';
+const PROJECTS = process.env.QQ_BRIDGE_PROJECTS || join(homedir(), 'projects');
+const SETTINGS = process.env.QQ_BRIDGE_SETTINGS || join(PROJECTS, '.dsh/im-bridge-mobile/settings.json');
 const SCENES = join(ROOT, 'voice-scenes.json');
 const APPROVED = join(ROOT, 'voice-presets-approved.json');
-const PY = process.env.DSH_SCENE_PYTHON || '/root/projects/.dsh/tools/qq-bridge-mobile-media/bin/python';
+const PY = process.env.DSH_SCENE_PYTHON || join(PROJECTS, '.dsh/tools/qq-bridge-mobile-media/bin/python');
 const FFMPEG = process.env.DSH_FFMPEG || '/usr/bin/ffmpeg';
 mkdirSync(CACHE, { recursive: true });
 

@@ -1,14 +1,19 @@
-# Mobile bundle identity and existing data paths retained for this installation.
+# Default bundle identity. Paths below are relative defaults for a fresh install;
+# existing installations keep their own overrides in
+# $DSH_HOME/profiles/<profile>/cordis.patch.yml, so changing this template does
+# not move or delete current data.
 - insert:
     - id: im-bridge-mobile
       name: dsh-im-bridge-mobile
       config:
         wsUrl: ws://127.0.0.1:3001
         accessToken: ''
-        dataDir: /root/projects/.dsh/im-bridge-mobile
-        cwd: /root/projects
-        agentPreset: standard
-        presetDir: /root/projects/qq-bridge-mobile-presets
+        # Bridge data (settings, memory, queues). Override for your own layout.
+        dataDir: ./.dsh/im-bridge-mobile
+        # Working directory for agent tools opened from the bridge.
+        cwd: .
+        # Directory holding persona preset prompts.
+        presetDir: ./presets
         napcat:
-          dir: /root/projects/napcat/squashfs-root
+          dir: ./napcat/squashfs-root
           qq: ''

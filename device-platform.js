@@ -7,10 +7,13 @@ import {createDesktopNapCat} from './desktop-napcat.js';
 import {createLocalNapCat} from './mobile-napcat.js';
 import {createMobilePhoneController,phoneScreenshotFormat} from './mobile-phone-controller.js';
 export const isDesktop=process.platform==='win32';
+// Mobile defaults are resolved from an overridable base instead of a hard-coded
+// home directory, so the same bundle works for any workspace layout.
+const projectsRoot=process.env.QQ_BRIDGE_PROJECTS||join(homedir(),'projects');
 export const platform={
-  python:isDesktop?join(homedir(),'.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe'):'/root/projects/.dsh/tools/qq-bridge-mobile-media/bin/python',
-  napcatDir:isDesktop?join(homedir(),'NapCat'):'/root/projects/napcat/squashfs-root',
-  presetDir:isDesktop?join(homedir(),'Documents/deepseek-harness/default-workspace'):'/root/projects/qq-bridge-mobile-presets',
+  python:isDesktop?join(homedir(),'.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe'):join(projectsRoot,'.dsh/tools/qq-bridge-mobile-media/bin/python'),
+  napcatDir:isDesktop?join(homedir(),'NapCat'):join(projectsRoot,'napcat/squashfs-root'),
+  presetDir:isDesktop?join(homedir(),'Documents/deepseek-harness/default-workspace'):join(projectsRoot,'qq-bridge-mobile-presets'),
 };
 export function bundledNapcatPaths(dir,exists=existsSync){
  const launcher=join(dir,'snowcat-launch.bat');

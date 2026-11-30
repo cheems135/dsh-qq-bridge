@@ -2,10 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {homedir} from 'node:os';
 const devices=['phone','desktop'];
+const phoneProjectsRoot=(process.env.QQ_BRIDGE_PROJECTS||path.posix.join(homedir(),'projects')).replace(/\\/g,'/');
 const validDevice=value=>{if(!devices.includes(value))throw Error('请选择手机版或电脑版配置');return value;};
 export function profileDefaults(device,{home=homedir(),nativeDevice=process.platform==='win32'?'desktop':'phone'}={}){
  validDevice(device);
- return{wsUrl:'ws://127.0.0.1:3001',accessToken:'',napcatDir:device==='phone'?'/root/projects/napcat/squashfs-root':nativeDevice==='desktop'?path.win32.join(home,'NapCat'):'%USERPROFILE%\\NapCat',launcher:''};
+ return{wsUrl:'ws://127.0.0.1:3001',accessToken:'',napcatDir:device==='phone'?path.posix.join(phoneProjectsRoot,'napcat/squashfs-root'):nativeDevice==='desktop'?path.win32.join(home,'NapCat'):'%USERPROFILE%\\NapCat',launcher:''};
 }
 function normalized(device,value,defaults){
  const next={...defaults};
