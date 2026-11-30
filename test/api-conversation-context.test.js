@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
 import {API_CONTEXT_REVISION,summarySourceKey,planConversationSummary,apiContextRotation,conversationHistory,conversationSeed,checkedConversationSummary,qqRecallTarget} from '../api-conversation-context.js';
+import {invalidateInteractionSource} from '../interaction-continuity.js';
 const source=readFileSync(new URL('../index.js',import.meta.url),'utf8');
 const ready={turns:new Map(),pendingTurns:[]};
 test('handoff uses QQ event order, distinguishes forwarded material, and leaves transient notices out',()=>{
@@ -76,10 +77,11 @@ test('QQ recall routes and ledger updates isolate account and chat, including a 
  assert.deepEqual(qqRecallTarget({...event,notice_type:'group_recall',group_id:'12345'},selfId),{key:'group:12345',id:'-73'});
  for(const change of [{self_id:'88888'},{user_id:selfId},{message_id:0},{post_type:'message'}])assert.equal(qqRecallTarget({...event,...change},selfId),null);
  const original={chat:key,accountId:'a',personaId:'p',dir:'in',messageId:'-71',sourceMessageIds:['-71','-73'],text:'两句合并的原话'};
- const deps={settings:{activeAccountId:'a'},recordsStored:()=>true,recordsAllowed:()=>true,activePersona:()=>({id:'p'}),messages:[original,{...original,accountId:'b'},{...original,chat:'group:12345'}],state:{chats:{[key]:{sessionId:'s',preset:'p'}}},sessionDigests:new Map([['s','旧预载']]),recentWithdrawals:new Set(),withdrawalKey:(a,k,id)=>JSON.stringify([a,k,String(id)]),pruneMonitor:()=>{},recordCalendarRow:()=>{},log:()=>{}};
+ const deps={featureState:{companionSoul:{[key]:{own:{interaction:{accountId:'a',chat:key,reactions:[{sourceIds:['in:-73']}],thoughts:[],sourceFacts:[],revision:1}},other:{interaction:{accountId:'b',chat:key,reactions:[{sourceIds:['in:-73']}],thoughts:[],sourceFacts:[],revision:1}}}}},saveFeatures:()=>{},invalidateInteractionSource,settings:{activeAccountId:'a'},recordsStored:()=>true,recordsAllowed:()=>true,activePersona:()=>({id:'p'}),messages:[original,{...original,accountId:'b'},{...original,chat:'group:12345'}],state:{chats:{[key]:{sessionId:'s',preset:'p'}}},sessionDigests:new Map([['s','旧预载']]),recentWithdrawals:new Set(),withdrawalKey:(a,k,id)=>JSON.stringify([a,k,String(id)]),pruneMonitor:()=>{},recordCalendarRow:()=>{},log:()=>{}};
  deps.messageHistory={putMany:()=>{},recall:()=>{}};deps.messageKey=r=>JSON.stringify([r.accountId,r.chat,r.messageId]);
  const mark=extract('markQqWithdrawal',deps);mark(key,'b','-73');assert.equal(original.retracted,undefined);
  mark(key,'a','-73');mark(key,'a','-73');
+ assert.equal(deps.featureState.companionSoul[key].own.interaction.reactions.length,0);assert.equal(deps.featureState.companionSoul[key].other.interaction.reactions.length,1);
  assert.deepEqual(deps.messages.map(r=>!!r.retracted),[true,false,false]);assert.equal(deps.state.chats[key].recallRevision,1);assert.equal(deps.sessionDigests.has('s'),false);
  const record=extract('logMessage',deps);mark(key,'a','-99');record({chat:key,dir:'in',messageId:'-98',sourceMessageIds:['-98','-99'],text:'通知先于合并写入'});
  assert.equal(deps.messages.at(-1).retracted,true);

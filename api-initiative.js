@@ -1,23 +1,35 @@
 import {SOCIAL_SPEECH_RULES} from './social-voice.js';
-const bucket=action=>action==='qzoneReply'?'qzoneReplies':['qzone','signature'].includes(action)?action:'chats';
+import {PROJECT_DECISION_RULE} from './project-loop.js';
+const bucket=action=>action==='explore'?'activities':action==='qzoneReply'?'qzoneReplies':['qzone','signature'].includes(action)?action:'chats';
 export function initiativePolicy(saved={},unlimited=false){
  const bound=(v,d,a,b)=>Number.isFinite(Number(v))?Math.min(b,Math.max(a,Number(v))):d;
- return {maxPerDay:Object.fromEntries(['chats','qzone','signature','qzoneReplies'].map(k=>[k,unlimited?9999:bound(saved.maxPerDay?.[k],['chats','qzoneReplies'].includes(k)?3:1,0,1000)])),minGapMinutes:unlimited?0:bound(saved.minGapMinutes,45,1,1440),...(unlimited?{unrestricted:true}:{})};
+ return {maxPerDay:Object.fromEntries(['chats','activities','qzone','signature','qzoneReplies'].map(k=>[k,unlimited?9999:bound(saved.maxPerDay?.[k],k==='activities'?bound(saved.maxPerDay?.chats,3,0,1000):['chats','qzoneReplies'].includes(k)?3:1,0,1000)])),minGapMinutes:unlimited?0:bound(saved.minGapMinutes,45,1,1440),...(unlimited?{unrestricted:true}:{})};
 }
 export function selectInitiative(candidates,state,config,{now=Date.now(),manual=false}={}){
  const actions=state.actions||{},log=state.log||[];
  const eligible=candidates.filter(c=>{
-  const prior=actions[c.action]||{},kind=bucket(c.action);if(!manual&&!config.unrestricted&&(state.counts?.[kind]||0)>=(config.maxPerDay?.[kind]??0))return false;
+  const prior=actions[c.action]||{},kind=bucket(c.action),limit=config.maxPerDay?.[kind]??(kind==='activities'?config.maxPerDay?.chats:0)??0;if(!manual&&!config.unrestricted&&(state.counts?.[kind]||0)>=limit)return false;
   if(!manual&&!config.unrestricted&&prior.lastAt&&now-prior.lastAt<config.minGapMinutes*60000)return false;
   // A declined thought is not a sent message. Back off only this action.
   if(!manual&&!config.unrestricted&&prior.consideredAt&&now-prior.consideredAt<Math.max(3,Math.min(10,config.minGapMinutes))*60000)return false;
   return true;
  });
- const score=c=>{const prior=actions[c.action]||{},last=prior.lastAt||log.find(l=>l.action===c.action)?.at||0;return (last?Math.min(24,(now-last)/3600000):24)+(c.event?48:0)-(prior.consideredAt&&now-prior.consideredAt<3600000?2:0);};
+ // Rank context relevance, not how long a feature has been unused. All
+ // eligible tools in this realm remain available to the same model decision.
+ const score=c=>(c.event?48:0)+(c.interest?.active?16:0)+(c.interest?.fresh?4:0)+(c.reading?.lead?2:0);
  return eligible.map((c,i)=>({c,i,s:score(c)})).sort((a,b)=>b.s-a.s||a.i-b.i)[0]?.c||null;
 }
-export function noteInitiative(state,action,{now=Date.now(),sent=false,reason=''}={}){
- state.actions||={};const previous=state.actions[action]||{};state.actions[action]={...previous,consideredAt:now,reason:String(reason).slice(0,180),...(sent?{lastAt:now}:{})};
+export function noteInitiative(state,action,{now=Date.now(),sent=false,admitted=false,reason=''}={}){
+ // Keep the same cooldown after admission without calling a queued task sent.
+ // lastAt is an action cadence timestamp, never proof of delivery/completion.
+ state.actions||={};const previous=state.actions[action]||{};state.actions[action]={...previous,consideredAt:now,reason:String(reason).slice(0,180),...(sent||admitted?{lastAt:now}:{}),...(admitted?{admittedAt:now}:{}),...(sent?{sentAt:now}:{})};
+}
+export function initiativeTextLimit(action,maxChars=120){
+ // These strings describe an activity to execute, not an outgoing QQ message.
+ if(['explore','phone','share'].includes(action))return 2000;
+ if(['qzone','qzoneReply'].includes(action))return 600;
+ const configured=Number(maxChars);
+ return Math.max(120,Number.isFinite(configured)?configured:120);
 }
 // Keep every already-admitted option available to the one model decision.
 // The caller still checks the selected option's scope before executing it.
@@ -43,23 +55,40 @@ export function initiativeCadence(record,base,now,{commit=false}={}){
  if(now<next)return {ok:false,next,record:prior};
  return {ok:true,next,record:commit?{base,fired:[...fired,now]}:prior};
 }
-export const INITIATIVE_DECISION_RULE='【内部自主决策协议】本次只生成内部决策JSON，不是给对方的聊天正文；“自然聊天、不要格式、只输出台词”等风格规则仅适用于text字段。必须只返回一个JSON对象：{"action":"候选动作或none","text":"想说的话或具体想做的事","reason":"简短依据"}。只选择本次实际提供的候选；没有想做的可none。未实际读取、制作或发送的事情写成意向，不宣称已经做过。';
-export function parseInitiativeDecision(raw,actions){
+export const INITIATIVE_DECISION_RULE='【内部自主决策协议】本次只生成内部决策JSON，不是给对方的聊天正文；“自然聊天、不要格式、只输出台词”等风格规则仅适用于text字段。必须只返回一个JSON对象：{"intent":"此刻在意什么、为什么值得继续，可为空","action":"候选动作或none","text":"想说的话或具体想做的事","reason":"简短依据"}。先形成有来源的意图，再按目标选工具；功能很久没用不是做事理由。私下继续兴趣可选explore，不要求分享；没有想做的可none，none也可保留可选interactionAssessment里的状态变化。interactionAssessment只在提供了本会话互动事实时使用，不用于公开内容。只选择本次实际提供的候选。未实际读取、制作或发送的事情写成意向，不宣称已经做过。';
+// Structural projection only. Real identity, scope, evidence and permissions
+// are checked by the host against its current ledger before any activity.
+export function normalizeInitiativeFocus(value){
+ if(!value||typeof value!=='object'||Array.isArray(value))return null;
+ const bounded=(v,max)=>typeof v==='string'&&v.trim().length>0&&v.trim().length<=max?v.trim():'';
+ if(Object.hasOwn(value,'thoughtId')){
+  if(['topic','why','sourceIds','horizon'].some(key=>Object.hasOwn(value,key)))return null;
+  const thoughtId=bounded(value.thoughtId,200);return thoughtId?{thoughtId}:null;
+ }
+ const topic=bounded(value.topic,160),why=bounded(value.why,220);
+ const sources=value.sourceIds;
+ if(!topic||!why||!Array.isArray(sources)||sources.length<1||sources.length>8||sources.some(id=>!bounded(id,200))||!['recent','project'].includes(value.horizon))return null;
+ return {topic,why,sourceIds:[...new Set(sources.map(id=>id.trim()))],horizon:value.horizon};
+}
+export function parseInitiativeDecision(raw,actions,{requireFocus=false}={}){
  const text=String(raw||'').trim().replace(/^```(?:json)?\s*|\s*```$/g,'');
  let value;try{value=JSON.parse(text);}catch{throw Error('主动判断未返回有效JSON');}
  if(!value||typeof value!=='object'||Array.isArray(value)||typeof value.action!=='string'||!['none',...actions].includes(value.action))throw Error('主动判断选择了未开放动作');
  if(value.action!=='none'&&(typeof value.text!=='string'||!value.text.trim()))throw Error('主动判断缺少具体内容');
- return {action:value.action,text:typeof value.text==='string'?value.text.trim():'',reason:typeof value.reason==='string'?value.reason.slice(0,180):''};
+ const focus=normalizeInitiativeFocus(value.focus),intent=typeof value.intent==='string'?value.intent.trim().slice(0,300):'';
+ if(requireFocus&&value.action.split('@')[0]==='explore'&&(!focus||!intent))throw Error('私下探索缺少有效focus或明确intent');
+ return {action:value.action,text:typeof value.text==='string'?value.text.trim():'',reason:typeof value.reason==='string'?value.reason.slice(0,180):'',...(typeof value.intent==='string'?{intent}:{}),...(focus?{focus}:{}),...(value.interactionAssessment&&typeof value.interactionAssessment==='object'&&!Array.isArray(value.interactionAssessment)?{interactionAssessment:value.interactionAssessment}:{})};
 }
-export async function decideInitiative({system,input,actions,ask,isCurrent=()=>true}){
- const instructions=INITIATIVE_DECISION_RULE+'\n'+system+'\n本轮候选：'+JSON.stringify(actions);
+export async function decideInitiative({system,input,actions,ask,isCurrent=()=>true,requireFocus=false}){
+ const projectRule=requireFocus?(String(system).includes(PROJECT_DECISION_RULE)?'':'\n'+PROJECT_DECISION_RULE)+'\n本轮explore须同时给出非空intent和合格focus；资料不足时选none，不补造来源。':'';
+ const instructions=INITIATIVE_DECISION_RULE+'\n'+system+projectRule+'\n本轮候选：'+JSON.stringify(actions);
  let raw,decision;
  try{raw=await ask(instructions,input);}catch(error){if(error?.name==='AbortError'||!/JSON|json|格式/.test(String(error?.message)))throw error;raw='首次结构化输出格式无效，请按原始输入重新判断。'+String(input).slice(0,1000);}
  if(!isCurrent())return {cancelled:true};
- try{decision=parseInitiativeDecision(raw,actions);}catch{
+ try{decision=parseInitiativeDecision(raw,actions,{requireFocus});}catch{
   raw=await ask(instructions+'\n上次格式无效。请依据原始场景重新决定，不直接转写无效草稿；草稿可能编造读过资料、对方发言或行动结果，不能作为事实。无法确定候选时选none。',JSON.stringify({originalInput:input,invalidDraft:{trusted:false,text:String(raw).slice(0,3000)}}));
   if(!isCurrent())return {cancelled:true};
-  decision=parseInitiativeDecision(raw,actions);
+  decision=parseInitiativeDecision(raw,actions,{requireFocus});
  }
  return {decision};
 }

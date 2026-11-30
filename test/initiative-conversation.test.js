@@ -140,5 +140,8 @@ test('local initiative leaves a stale check-in quiet without a failed-send recor
     deliver:async()=>assert.fail('the draft must not enter the queue'),
     record:row=>audited.push(row)});
   assert.equal((await local.tick()).status,'quiet');
-  assert.equal(audited.at(-1).result.decision,'quiet');
+  assert.equal(audited.at(-1).result.decision,'gated');
+  assert.equal(audited.at(-1).result.proposedDecision,'speech');
+  assert.equal(audited.at(-1).result.gate,'routine-followup');
+  assert.equal(audited.at(-1).status,'returned');
 });

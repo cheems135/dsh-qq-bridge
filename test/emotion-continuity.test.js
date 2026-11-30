@@ -44,16 +44,16 @@ test('a grounded mood change becomes one delayed initiative cue without exposing
  assert.equal(initiativeEvent({scene,mood:hurt,jobs:[{id:'job',evidence:[{ok:true,substantive:true,tool:'read',at:at+2*60000}]}],now:at+3*60000}).kind,'progress');
 });
 
-test('casual turns keep the tone and leave the old episode available for a real follow-up',()=>{
+test('casual turns retain the private cause as background without requiring a spoken revisit',()=>{
  const hurt=applyMood({},negative,words,{now}).state;
  const opts={now:now+1000};
  const casual=consumeMoodHint(hurt,{...opts,turnWords:'我选红茶，你呢？'});
  assert.match(casual.text,/当前情绪底色/);
- assert.doesNotMatch(casual.text,/明确贬低|不想理你/);
+ assert.match(casual.text,/明确贬低/);assert.match(casual.text,/不要求复述/);
  assert.match(consumeMoodHint(casual.state,{...opts,turnWords:'你还在生气吗？'}).text,/明确贬低/);
  assert.match(consumeMoodHint(casual.state,{...opts,turnWords:'我刚才把话说重了'}).text,/明确贬低/);
  for(const turnWords of ['室友和朋友和好了','她说“对不起”','你觉得他还在生气吗？'])
-   assert.doesNotMatch(consumeMoodHint(hurt,{...opts,turnWords}).text,/明确贬低|不想理你/);
+   assert.match(consumeMoodHint(hurt,{...opts,turnWords}).text,/不要求复述/);
  assert.doesNotMatch(consumeMoodHint(hurt,{...opts,turnWords:'你还在生气吗？',publicContext:true}).text,/明确贬低|不想理你/);
 });
 test('schedule mood projection is compact and never includes the private cause',()=>{

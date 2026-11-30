@@ -1,4 +1,5 @@
 import {conversationScene} from './schedule-continuity.js';
+import {normalizeProjectLink} from './project-loop.js';
 import {TASK_MEMORY_RULE,taskCompletion,taskEvent,offlineSlot} from './schedule-evidence.js';
 import {DIGITAL_PERSON_RULES,digitalActivityKind} from './digital-life.js';
 // Local, scoped journals and calendar rollups. Storage and model access are injected.
@@ -348,7 +349,7 @@ export function createLifeMemory({storage,now=()=>Date.now(),timeZone='Asia/Shan
     if(!online())return {date:stamp.day,phase:phase.id,phaseLabel:phase.label,now:stamp.clock,start:clock(phase.start),end:clock(phase.end),activity:'设备离线（未执行任务）',taskKind:'rest',goal:'设备未连接，不接收和执行新任务',offline:true,actual:false,simulated:false};
     if(!active)return null;
     if(offlineSlot(active))return {date:stamp.day,start:stamp.clock,end:clock(phase.end),activity:'已恢复连接，等待更新日程',taskKind:'rest',planned:true,actual:false,scheduleNeedsRefresh:true};
-    return {date:stamp.day,phase:phase.id,phaseLabel:phase.label,now:stamp.clock,activity:active.activity,taskKind:active.taskKind||'',groupIds:Array.isArray(active.groupIds)?active.groupIds.slice(0,20):[],leaveWhen:text(active.leaveWhen,120),goal:active.goal||'',mood:active.mood,requested:active.requested===true,planOnly:active.planOnly===true,requestId:active.requestId||'',location:active.location||'',outfit:active.outfit||'',start:clock(active.start),end:clock(active.end),simulated:true,planned:true,actual:false};
+    return {date:stamp.day,phase:phase.id,phaseLabel:phase.label,now:stamp.clock,activity:active.activity,taskKind:active.taskKind||'',groupIds:Array.isArray(active.groupIds)?active.groupIds.slice(0,20):[],leaveWhen:text(active.leaveWhen,120),goal:active.goal||'',...(active.selfChosen===true?{selfChosen:true,intent:text(active.intent,2000),...(normalizeProjectLink(active.projectLink)?{projectLink:normalizeProjectLink(active.projectLink)}:{}),...(active.projectReference?{projectReference:clone(active.projectReference)}:{})}:{}),mood:active.mood,requested:active.requested===true,planOnly:active.planOnly===true,requestId:active.requestId||'',location:active.location||'',outfit:active.outfit||'',start:clock(active.start),end:clock(active.end),simulated:true,planned:true,actual:false};
   }
   function lifeScene(meta){
     const planned=plannedScene(meta);if(!permitted(meta)||!config().life.enabled)return null;
@@ -408,9 +409,16 @@ export function createLifeMemory({storage,now=()=>Date.now(),timeZone='Asia/Shan
     const day=doc.plans[stamp.day]||(doc.plans[stamp.day]={}),prior=day[phase.id]||{slots:[]};
     const latest={...(prior.slots.filter(s=>s.start<=stamp.minute).at(-1)||{}),...(doc.activity||{})};
     const duration=Math.max(1,Math.min(patch.taskKind==='sleep'?720:240,Number(patch.minutes)||30)),end=Math.min(phase.end,stamp.minute+duration);
-    const requested={mood:latest.mood||'',start:stamp.minute,end,activity:text(patch.activity||'处理本轮用户请求',180),taskKind:patch.taskKind||'digital',groupIds:Array.isArray(patch.groupIds)?patch.groupIds.map(String).filter(id=>/^\d{5,20}$/.test(id)).slice(0,20):[],leaveWhen:text(patch.leaveWhen,120),goal:text(patch.goal||request,240),location:text(patch.location||latest.location||'本地数字空间',140),outfit:text(patch.outfit||latest.outfit||'沿用当前角色形象',180),requested:source.self!==true,selfChosen:source.self===true,requestId:text(source.id||hash([request,stamp.day,stamp.minute]),100),requestedBy:text(source.key||'',100),planOnly:patch.planOnly===true?true:undefined};
+    const requested={mood:latest.mood||'',start:stamp.minute,end,activity:text(patch.activity||'处理本轮用户请求',180),taskKind:patch.taskKind||'digital',groupIds:Array.isArray(patch.groupIds)?patch.groupIds.map(String).filter(id=>/^\d{5,20}$/.test(id)).slice(0,20):[],leaveWhen:text(patch.leaveWhen,120),goal:text(patch.goal||request,240),...(source.self===true&&text(patch.intent,2000)?{intent:text(patch.intent,2000)}:{}),location:text(patch.location||latest.location||'本地数字空间',140),outfit:text(patch.outfit||latest.outfit||'沿用当前角色形象',180),requested:source.self!==true,selfChosen:source.self===true,requestId:text(source.id||hash([request,stamp.day,stamp.minute]),100),requestedBy:text(source.key||'',100),planOnly:patch.planOnly===true?true:undefined};
+    const projectLink=source.self===true?normalizeProjectLink(source.projectLink):null;
+    if(projectLink)requested.projectLink=projectLink;
+    if(source.self===true&&/^https?:\/\//i.test(String(source.projectReference?.url||'')))requested.projectReference={url:text(source.projectReference.url,1600),title:text(source.projectReference.title,160),coverage:'实际发现的待阅读链接，尚不证明读过内容'};
     requested.planOnly=patch.planOnly===true||patch.mode==='plan';
     const physical=scheduleActivityKind(requested)==='physical';if(physical)requested.planOnly=true;
+    // A deliberately started digital activity is not a random calendar slot.
+    // Preserve explicit plan/physical handling; execution permissions stay in
+    // the activity executor and are not granted by this metadata.
+    if(source.self===true&&patch.mode==='start'&&!physical)requested.manualPlanOnly=false;
     const old=prior.slots.flatMap(slot=>slot.end<=stamp.minute||slot.start>=end?[slot]:[...(slot.start<stamp.minute?[{...slot,end:stamp.minute}]:[]),...(slot.end>end?[{...slot,start:end}]:[])]);
     day[phase.id]={...prior,policy:'digital-v2',simulated:true,generatedAt:now(),slots:[...old,requested].sort((a,b)=>a.start-b.start)};
     if(patch.mode!=='plan'&&!physical){

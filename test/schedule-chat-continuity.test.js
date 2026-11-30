@@ -7,6 +7,7 @@ import {createLifeExecution} from '../life-execution.js';
 import {taskProgressSignature,scheduleJobDetails} from '../schedule-continuity.js';
 import {taskCompletion} from '../schedule-evidence.js';
 import {createMemoryHub} from '../memory-hub.js';
+import {syncProjectAttempts} from '../project-loop.js';
 const source=readFileSync(new URL('../index.js',import.meta.url),'utf8');
 function storage(){const files=new Map();return {list:()=>[...files.keys()],read:k=>{if(!files.has(k))throw Object.assign(Error('missing'),{code:'ENOENT'});return structuredClone(files.get(k));},write:(k,v)=>files.set(k,structuredClone(v)),remove:k=>files.delete(k)};}
 function execution(extra={}){let saved,calls=0,clock=Date.parse('2026-11-15T10:10:00+08:00');const meta={accountId:'a',personaId:'p'},scene={date:'2026-11-15',start:'10:00',end:'11:00',activity:'阅读文章',taskKind:'browse',goal:'读完实际正文'};
@@ -68,7 +69,7 @@ test('skip after actual new tool progress can continue a saved task and complete
 test('checkpoint and real results are immediately retrievable by owner chat without a nightly archive or an analysis API',async()=>{
  const hub=createMemoryHub({storage:storage(),allowed:()=>true,now:()=>10000}),meta={accountId:'a',personaId:'p'},owner={...meta,key:'private:12345',personaVersion:'v'};
  const start=source.indexOf('  function rememberLifeProgress('),end=source.indexOf('  async function prepareCalendarContext(',start);assert(start>=0&&end>start);
- const deps={memoryHub:hub,settings:{memory:{enabled:true}},lifeOwnerRoles:()=>[{meta,ownerKey:owner.key}],taskCompletion,scheduleJobDetails,taskProgressSignature,hubMeta:()=>owner,textHash:v=>v};
+ const deps={memoryHub:hub,settings:{memory:{enabled:true}},lifeOwnerRoles:()=>[{meta,ownerKey:owner.key}],taskCompletion,scheduleJobDetails,taskProgressSignature,hubMeta:()=>owner,textHash:v=>v,interactionFor:()=>null,soulFor:()=>({}),saveFeatures:()=>{},observeAgency:()=>{},syncProjectAttempts};
  const remember=Function(...Object.keys(deps),source.slice(start,end)+';return rememberLifeProgress;')(...Object.values(deps));
  const j={id:'j',meta,status:'paused',scene:{activity:'阅读雨天文章'},checkpoint:{summary:'读到雨天咖啡馆结尾',next:'确认作者的结论',at:10000},evidence:[{ok:true,substantive:true,tool:'bridge_read',coverage:'实际正文谈到雨天咖啡馆'}]};remember(j);remember(j);
  const result=await hub.recall(owner,'雨天 咖啡馆 结尾',{expand:false});assert.match(result.text,/雨天/);assert(!result.records.some(r=>r.actual));await hub.close();

@@ -1,5 +1,5 @@
 {
-  "name": "dsh-im-bridge",
+  "name": "dsh-im-bridge-mobile",
   "version": "1.63.0-rc.35",
   "private": true,
   "type": "module",
@@ -15,6 +15,11 @@
     "check": "node tools/check-syntax.mjs"
   },
   "files": [
+    "meme-lexicon.js",
+    "docs/quickstart.md",
+    "docs/api-workflows.md",
+    "docs/feature-guide.md",
+    "test/fixtures/runninghub-sing-2102953894560231426.txt",
     "resource-files.js",
     "learning-retrieval.js",
     "incoming-image-fit.js",
@@ -45,6 +50,10 @@
     "background-cost-policy.js",
     "outgoing-media-evidence.js",
     "initiative-events.js",
+    "interaction-continuity.js",
+    "project-loop.js",
+    "relationship-rhythm.js",
+    "agency-observation.js",
     "task-progress.js",
     "usage-accounting.js",
     "index.js",

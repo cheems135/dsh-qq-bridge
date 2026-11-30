@@ -67,7 +67,7 @@ const residencePoint={type:'object',additionalProperties:false,properties:{posit
 const residenceStep={type:'object',additionalProperties:false,properties:{home:{type:'string',description:'从observe返回的home.actions选择，home动作单独占一个step'},head:residencePoint,left:residencePoint,right:residencePoint,move:{...residenceVector(2,-1,1),description:'[左右,前后]归一化摇杆，不是距离；duration_ms决定持续时间'},turn:{type:'number',minimum:-1,maximum:1,description:'归一化转向摇杆，不是角度；不能填90'},duration_ms:{type:'integer',minimum:80,maximum:4000},walking:{type:'boolean'},outfit:{type:'string'}}};
 export function createAgentCapabilities({ctx,getConfig,getContext,authorize,browser,desktop,audio,getPhone,onActivity=()=>{},services={},platform=process.platform}={}){
  const cleanups=[],definitions=new Map(),localContexts=new WeakMap();let registered=false;
- const channel=browser?createChannelService({browser,getQQCookies:services.channelCookies}):null;
+ const channel=typeof browser?.act==='function'?createChannelService({browser,getQQCookies:services.channelCookies}):null;
  const check=(context,target)=>{const c=agencyConfig(getConfig());if(!c.enabled||c[target]===false)throw Error('该设备的操作权限在插件设置中已关闭');if(!authorize(context,target))throw Error(services.denial?.(context,target)||'当前对话未获此设备操作权限，或任务已经改变');context.signal?.throwIfAborted();};
  async function withEvidence(value,context){
   if(context.localTurn){

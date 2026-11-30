@@ -13,15 +13,15 @@ export function cleanOutgoingText(value='',{chatStyle=false,generatedRequest,for
     // 内部提示词块与签名标记绝不能出现在对话里
     .replace(/⟦\/?qqctx[^⟧]*⟧/g, '')
     .replace(/(?:^|\n)[ \t]*【(?:当前情绪底色|近期心情|本轮相处方式|本轮群聊分寸|对方现在|你刚才想接的话|说话方式|自然对话与留白|群聊自主参与|群聊表达|图片语境)[^】]*】[^\n]*/g, '');
-  const literal=requestsLiteralText(formatRequest);
-  if(!literal)text=text.replace(/[ \t]{2,}/g, ' ')
-    // Emoji pictographs render as QQ's yellow faces and are not part of her
-    // text voice; kaomoji and ordinary punctuation are untouched.
-    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}]/gu,'');
+  const style=requestedChatStyle(formatRequest),literal=requestsLiteralText(formatRequest)&&!style.removeEmoji&&!style.removeSentenceStops;
+  if(!literal){
+    text=text.replace(/[ \t]{2,}/g, ' ');
+    if(style.removeEmoji)text=text.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}]/gu,'');
+  }
   if(generatedRequest!==undefined)text=cleanGeneratedReplyDividers(text,{request:generatedRequest});
   text=text.split('\n').filter(line=>!/^\s*(?:\{?\s*"(?:nodeInfoList|fieldName|fieldValue|apiKey|authorization|generation_job_id)"\s*:|(?:file:\/\/\/)?[A-Z]:[\\/].*(?:photos[\\/](?:gen|requests)|voice[\\/]|speech[\\/]))/i.test(line)).join('\n');
   if(literal)return text.trim();
-  return (chatStyle?formatQqChatText(text):text).replace(/\n{3,}/g,'\n\n').trim();
+  return (chatStyle?formatQqChatText(text,style):text).replace(/\n{3,}/g,'\n\n').trim();
 }
 
 export function deliveryFingerprint(segments=[]) {
@@ -69,8 +69,20 @@ export function qqActionResult(name,result) {
   return {status:/^(?:get_|can_|check_)/.test(name)?'completed':'accepted',verified:/^(?:get_|can_|check_)/.test(name)};
 }
 
-// Applied only to outgoing QQ text, never to model prompts or spoken audio.
-export function formatQqChatText(value=''){
+function requestedChatStyle(request=''){
+ const text=String(request||'').replace(/```[\s\S]*?(?:```|$)|“[^”]*”|「[^」]*」|『[^』]*』|"[^"\n]*"/g,'');
+ const clauses=text.split(/[，,。！？!?；;\n]/u);
+ const without=target=>clauses.some(clause=>{
+  if(new RegExp('(?:保留|别删|不要删|别去掉|不要去掉|(?:不|不用|不必)(?:删除|去掉|去除)).{0,8}'+target,'i').test(clause))return false;
+  return new RegExp('(?:去掉|去除|删除|删掉|不用|不要|别用|不加|不带|不写|省略).{0,8}'+target,'i').test(clause);
+ });
+ return {removeEmoji:without('(?:emoji|表情符号|绘文字)'),removeSentenceStops:without('(?:句号|句末点号)')};
+}
+
+// Explicit typography only; default QQ delivery preserves the author's voice.
+// Transport cleanup remains above, independent of any presentation preference.
+export function formatQqChatText(value='',{removeSentenceStops=false}={}){
+ if(!removeSentenceStops)return String(value??'');
  const protectedParts=[];
  let text=normalizeReplyNewlines(value).replace(/```[\s\S]*?(?:```|$)|`[^`\n]+`|https?:\/\/[^\s<>]+|(?:[A-Za-z]:[\\/])[^\n]+/g,part=>{protectedParts.push(part);return '\uE130'+(protectedParts.length-1)+'\uE131';});
  // JSON and other structured payloads retain literal punctuation.

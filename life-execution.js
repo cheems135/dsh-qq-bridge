@@ -204,7 +204,7 @@ export function createLifeExecution({storage,config,roles,sceneFor,activityFor=s
  reconcileVerifiedLifeOperations(state,operationJournal(),deliveryJournal(),now());
  save();
  const liveRole=meta=>meta?roles().find(r=>scope(r.meta)===scope(meta)):undefined;
- const sceneStamp=(meta,sc)=>hash([meta.accountId||'',meta.personaId,sc?.date,sc?.start,sc?.activity]);
+ const sceneStamp=(meta,sc)=>hash([meta.accountId||'',meta.personaId,sc?.date,sc?.start,sc?.activity,...(sc?.projectLink?.attemptId?[sc.projectLink.scope,sc.projectLink.attemptId]:[])]);
  function current(meta){return sceneFor(liveRole(meta)||{meta});}
  function sleepScene(meta){
   const role=liveRole(meta)||{meta},actual=activityFor(role),planned=sceneFor(role);
@@ -375,6 +375,7 @@ export function createLifeExecution({storage,config,roles,sceneFor,activityFor=s
    if(!scheduled&&!sc.requested&&kind!=='group'&&kind!=='sleep'){
     scheduled=jobs(role.meta).findLast(j=>{
      const previous=j.scene;
+     if((sc.projectLink?.attemptId||previous?.projectLink?.attemptId)&&sc.projectLink?.attemptId!==previous?.projectLink?.attemptId)return false;
      if(j.status==='cancelled'||previous?.requested||j.kind!==kind||previous?.date!==sc.date||previous.goal!==sc.goal)return false;
      const sameActivity=previous.activity===sc.activity;
      const overlap=sc.start<previous.end&&sc.end>previous.start;
@@ -384,7 +385,7 @@ export function createLifeExecution({storage,config,roles,sceneFor,activityFor=s
     if(scheduled){scheduled.scene={...sc,start:scheduled.scene.start<sc.start?scheduled.scene.start:sc.start};save();}
    }
    const id=scheduled?.id||stampedId;
-   if(!scheduled){scheduled={id,meta:{...role.meta},scene:{...sc},kind,status:sc.requested?'user_request':sleeping?'sleeping':'planned',at:now(),evidence:[]};state.jobs.push(scheduled);save();}
+   if(!scheduled){scheduled={id,meta:{...role.meta},scene:{...sc},kind,status:sc.requested?'user_request':sleeping?'sleeping':'planned',at:now(),evidence:[]};state.jobs.push(scheduled);save();progress(scheduled);}
    if(kind==='sleep'&&!sleeping&&state.wake[key]){scheduled.status='paused';scheduled.resume=false;scheduled.resumeOnIdle=false;scheduled.reason='已被叫醒，原睡眠安排暂缓，保持当前交流';save();continue;}
    // Sleep is a state transition, not a task requiring paid inference, even
    // when the sleep blocking switch is off or a wake override has expired.

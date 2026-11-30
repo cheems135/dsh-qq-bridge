@@ -15,7 +15,7 @@ const base={qq:'12345',accountId:'profile-A',dataDir:'/virtual/state',dir:'/virt
 const missing=()=>Object.assign(new Error('missing virtual file'),{code:'ENOENT'});
 
 function watchdog(config,state,grant){
-  const timers=[],children=[],kills=[];
+  const timers=[],children=[],kills=[],events=[];let now=10000;
   const argv=['node','/virtual/supervisor.mjs','/virtual/config.json'];
   if(grant!==undefined)argv.push(grant);
   const process={argv,pid:444,env:{},on(){},exit(){},kill(pid){kills.push(pid);}};
@@ -25,7 +25,7 @@ function watchdog(config,state,grant){
     throw missing();
   };
   const env={
-    process,join:path.join,readFileSync:read,existsSync:()=>true,mkdirSync(){},writeFileSync(){},
+    process,Date:class extends Date{static now(){return now;}},join:path.join,readFileSync:read,existsSync:()=>true,mkdirSync(){},writeFileSync(file,text){if(file===10)events.push(JSON.parse(text.replace(/^\[supervisor\] /,'')));},
     chmodSync(){},statSync:()=>({size:0}),openSync:()=>10,closeSync(){},renameSync(){},
     setTimeout(fn,delay){const timer={fn,delay};timers.push(timer);return timer;},
     clearTimeout(timer){const idx=timers.indexOf(timer);if(idx>=0)timers.splice(idx,1);},
@@ -34,7 +34,7 @@ function watchdog(config,state,grant){
   };
   runInNewContext(script,env);
   function tick(delay){const i=timers.findIndex(t=>t.delay===delay);assert(i>=0,'missing timer '+delay);timers.splice(i,1)[0].fn();}
-  return {tick,qq:()=>children.filter(child=>child.command==='/virtual/program/qq'),kills};
+  return {tick,qq:()=>children.filter(child=>child.command==='/virtual/program/qq'),kills,timers,events,advance:ms=>{now+=ms;}};
 }
 
 test('a manual hold created while crash recovery is pending prevents that account from restarting',()=>{
@@ -53,6 +53,17 @@ test('another profile and a normal chat pause preserve ordinary process recovery
   const proc=watchdog(base,state);proc.tick(700);
   proc.qq()[0].emit('error',new Error('synthetic crash'));proc.qq()[0].emit('close');
   proc.tick(15000);assert.equal(proc.qq().length,2);assert.deepEqual(proc.kills,[]);
+});
+
+test('rapid QQ crashes back off to five minutes, a stable run resets the delay, and exit facts omit secrets',()=>{
+  const proc=watchdog(base,{value:{qqLoginHolds:[]}});proc.tick(700);
+  for(const delay of [15000,30000,60000,120000,240000,300000,300000]){
+    proc.qq().at(-1).emit('close',1,'SIGSEGV');
+    const event=proc.events.at(-1);assert.equal(event.event,'qq-exit');assert.equal(event.exitCode,1);assert.equal(event.signal,'SIGSEGV');assert.equal(event.retryMs,delay);
+    proc.tick(delay);
+  }
+  proc.advance(300001);proc.qq().at(-1).emit('close',0,'SIGTERM');assert.equal(proc.events.at(-1).retryMs,15000);
+  assert(!JSON.stringify(proc.events).includes(base.qq));assert(!JSON.stringify(proc.events).includes(base.accountId));
 });
 
 test('legacy files use only an exact bound receiver; a default profile has its own empty-string binding',()=>{

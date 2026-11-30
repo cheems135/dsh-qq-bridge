@@ -23,9 +23,9 @@ test('RunningHub preview returns immediately and preserves the original job thro
   assert.throws(()=>jobs.status(result.jobId),/账号/);
 });
 
-test('scheduled listening does not interrupt conversation or reuse a progress report',async()=>{
+test('only an explicit scheduled listening report is silent; recent conversation alone is not a report',async()=>{
   const scene={activity:'听几首歌'};
-  assert.equal(scheduledMusicSilence('想起刚才那句，有首歌想一起听。',{scene,kind:'listen',active:true}),true);
+  assert.equal(scheduledMusicSilence('想起刚才那句，有首歌想一起听。',{scene,kind:'listen',active:true}),false);
   assert.equal(scheduledMusicSilence('日程：听音乐已完成，活动记录已更新。',{scene,kind:'listen'}),true);
   assert.equal(scheduledMusicSilence('这首副歌让我想起咱们上次聊的事。',{scene,kind:'listen'}),false);
   assert.equal(scheduledMusicSilence('我刚看到窗边那张画。',{scene:{activity:'画画'},active:true}),false);

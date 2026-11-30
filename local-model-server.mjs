@@ -911,6 +911,9 @@ export function createLocalModelServer({
         mediaTask:mediaState,
         ...(groupContext.isGroup?{groupContext:groupContext.stats}:{}),
         ...(mood?{mood,moodSource}:{}),
+        // Independent of mood judging; the bridge validates and persists this
+        // optional state summary. Never expose it as prose or execution status.
+        ...(result.interactionAssessment?{interactionAssessment:result.interactionAssessment}:{}),
         ...(contextState?{context:contextState}:{}),
       };
     } finally {

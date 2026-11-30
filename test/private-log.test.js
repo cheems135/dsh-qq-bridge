@@ -63,6 +63,6 @@ test('both real image generators receive the prompt but log only dimensions, byt
 test('model errors retain HTTP status without copying the response body or untrusted names',()=>{
   assert.equal(diagnosticFailure(Object.assign(new Error('HTTP 401 '+secret),{name:secret,details:{token:secret}})),'error HTTP 401');
   assert.equal(diagnosticFailure(new SyntaxError(secret)),'SyntaxError');
-  assert.match(source,/log\(`autonomy: completed \$\{action\} \(reply chars=\$\{text\.length\}\)`\)/);
+  assert.match(source,/log\(`autonomy: admitted \$\{action\} \(intent chars=\$\{text\.length\}\)`\)/);
   assert.match(source,/log\(`prompt failed for \$\{chat\.key\}: \$\{diagnosticFailure\(error\)\}`\)/);
 });

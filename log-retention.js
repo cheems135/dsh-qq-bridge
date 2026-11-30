@@ -27,7 +27,10 @@ export function oneBotMessageShape(payload={}) {
 export function diagnosticFailure(error) {
   const type=['TypeError','SyntaxError','RangeError','AbortError','TimeoutError'].includes(error?.name)?error.name:'error';
   const status=Number(error?.status ?? error?.statusCode ?? /\bHTTP\s+(\d{3})\b/i.exec(String(error?.message ?? ''))?.[1]);
-  return Number.isInteger(status)&&status>=100&&status<=599?type+' HTTP '+status:type;
+  const codes=new Set(['ECONNREFUSED','ECONNRESET','ETIMEDOUT','EPIPE','ENETUNREACH','EHOSTUNREACH','EAI_AGAIN','ENOTFOUND','ONEBOT_HEARTBEAT_TIMEOUT','WS_PEER_CLOSED','WS_SOCKET_CLOSED','WS_HANDSHAKE_REJECTED','WS_BAD_ACCEPT']);
+  const code=codes.has(error?.code)?' '+error.code:'';
+  const close=error?.code==='WS_PEER_CLOSED'&&Number.isInteger(error?.closeCode)&&error.closeCode>=1000&&error.closeCode<=4999?' close='+error.closeCode:'';
+  return type+code+(Number.isInteger(status)&&status>=100&&status<=599?' HTTP '+status:'')+close;
 }
 const ACTIVE=new Set(['started','submitted','queued','processing','sending','running','waiting_user','unknown','pending']);
 export function recordTime(row){for(const key of ['updatedAt','recordedAt','endedAt','at','time','startedAt']){const v=row?.[key],n=typeof v==='number'?v:Date.parse(v);if(Number.isFinite(n)&&n>0)return n;}return 0;}

@@ -6,7 +6,7 @@ import {proactiveShareReply} from '../social-sharing.js';
 
 const base={chat:'private:1',accountId:'a',personaId:'p'};
 const row=(time,dir,text,extra={})=>({...base,time,dir,text,...extra});
-const technical='这一段已经完成，96 BPM，采样率44100 Hz，接缝误差0.0025，文件已生成。';
+const technical='工具回执：这一段已经完成，96 BPM，采样率44100 Hz，接缝误差0.0025，文件已生成。';
 
 test('a text follow-up after an image cannot evict that image from the topic window',()=>{
  const rows=[row(1,'in','[图片]',{image:true,messageId:'img'}),row(2,'in','这个配色你觉得怎么样'),...Array.from({length:9},(_,i)=>row(i+3,'out','回复'+i))];
@@ -67,8 +67,8 @@ test('ordinary proactive chat stays untouched and costs no model call',async()=>
  assert.equal(calls,0);
 });
 
-test('a failed rewrite keeps the original proactive text instead of dropping the turn',async()=>{
- assert.equal(await proactiveShareReply(technical,{ask:async()=>{throw Error('service unavailable');}}),technical);
+test('a failed correction never falls back to a known internal report',async()=>{
+ assert.equal(await proactiveShareReply(technical,{ask:async()=>{throw Error('service unavailable');}}),'[skip]');
 });
 
 test('an anchored picture keeps its anchor in the sharing prompt after a text follow-up',async()=>{

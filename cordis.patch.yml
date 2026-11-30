@@ -1,66 +1,14 @@
-# dsh-im-bridge bundle patch.
-#
-# Adds ONE Host row: the QQ ⇄ DeepSeek Harness bridge. It connects to a
-# NapCat (OneBot 11) WebSocket server and drives normal DSH Sessions.
-#
-# The `config` block here is the whole user-facing configuration; edit it to
-# choose who may talk to the bot (allowUsers / allowGroups) and which
-# directory the bot works in (cwd).
+# Mobile bundle identity and existing data paths retained for this installation.
 - insert:
-    - id: im-bridge
-      name: 'dsh-im-bridge'
+    - id: im-bridge-mobile
+      name: dsh-im-bridge-mobile
       config:
-        # NapCat 的「WebSocket 服务端」地址（不是 HTTP 端口）
-        wsUrl: 'ws://127.0.0.1:3001'
-        # 首次登录后由插件自动生成本机连接令牌，不在便携包中携带固定令牌
+        wsUrl: ws://127.0.0.1:3001
         accessToken: ''
-        # 允许私聊的 QQ 号（字符串）。留空 = 谁都不理。请填写自己的号主 QQ。
-        allowUsers: []
-        # 允许的 QQ 群号。留空 = 不响应任何群。
-        allowGroups: []
-        # 内嵌 QQ / SnowCat 自动定位，无需填写本机目录
+        dataDir: /root/projects/.dsh/im-bridge-mobile
+        cwd: /root/projects
+        agentPreset: standard
+        presetDir: /root/projects/qq-bridge-mobile-presets
         napcat:
+          dir: /root/projects/napcat/squashfs-root
           qq: ''
-          dir: ''
-          launcher: ''
-        # 群里必须 @机器人 才响应
-        groupRequireAt: true
-        # 留空后使用当前 Harness 的工作目录
-        cwd: ''
-        # 聊天人格：whale = 鲸鱼娘
-        agentPreset: whale
-        # 人格文本一改就把它 +1，聊天会换一个新会话（旧会话会一直用旧人格）
-        presetRev: '18'
-        # Session 级模型路由：便宜的那个 + 轻思考（关掉会变傻）
-        model:
-          provider: deepseek-account
-          model: deepseek-flash
-          reasoningEffort: low
-        # 单条 QQ 消息的长度上限，超过会被拆成多条
-        maxReplyChars: 1500
-        # 机器人登录上线后，主动给 allowUsers 里每个人发一条
-        # 偶尔自己想起你：隔一段时间问模型一句「有话要说吗」，不想说就跳过
-        proactive:
-          enabled: true
-          minMinutes: 120
-          maxMinutes: 300
-          startHour: 9
-          endHour: 23
-          maxPerDay: 3
-          minIdleMinutes: 30
-        # 聊天中途你不吭声了：她会催你、损你、或者自己起个新话题（最多两次）
-        silence:
-          enabled: true
-          minMinutes: 18
-          maxMinutes: 35
-          maxNudges: 2
-        # 她说完隔一会儿又补一句（像真人想起什么），概率 25%
-        afterthought:
-          enabled: true
-          chance: 0.25
-          minSeconds: 25
-          maxSeconds: 70
-        # 启动自检：用一个临时会话问自己一句话，结果写进日志（验人格/模型用）
-        selfTest: false
-        selfTestPrompt: '今天有人偷懒没来上班吗'
-        selfTestImage: ''

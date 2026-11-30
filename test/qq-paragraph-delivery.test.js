@@ -56,18 +56,18 @@ test('literal typography survives prepared bubbles and paragraph children withou
    assert.deepEqual(h.featureState.outbox.map(j=>j.segments[0].data.text),[first,second]);
  }
  assert.equal(cleanOutgoingText('【说话方式】内部提示\n苹果🍎。',{chatStyle:true,formatRequest:'原样回复'}),'苹果🍎。');
- assert.equal(cleanOutgoingText('苹果🍎。',{chatStyle:true,formatRequest:'不用逐字回复'}),'苹果');
+ assert.equal(cleanOutgoingText('苹果🍎。',{chatStyle:true,formatRequest:'不用逐字回复'}),'苹果🍎。');
 });
 test('echoed per-turn directions and invented follow-ups are cut before they become separate bubbles',()=>{
  const leaked='小池是导演。\n\n【本轮相处方式】直接回答这次问题。\n\n小池是姓还是全名？';
  assert.equal(cleanGeneratedReplyDividers(leaked,{request:'回到电影'}),'小池是导演。');
- assert.equal(cleanOutgoingText(leaked,{chatStyle:true,formatRequest:'回到电影'}),'小池是导演');
+ assert.equal(cleanOutgoingText(leaked,{chatStyle:true,formatRequest:'回到电影'}),'小池是导演。');
  const quoted='例子\n```text\n【本轮相处方式】模板\n```\n结尾';
  assert.equal(cleanGeneratedReplyDividers(quoted,{request:'给我写示例代码'}),quoted);
 });
 test('actual queue turns CR, LF and CRLF into independent persisted QQ jobs',()=>{
  for(const text of ['第一段，\n第二段,\r\n第三段。','第一段，\r第二段,\n第三段。']){
- const h=fixture(),id=h.queue(chat,[{type:'text',data:{text}}]),jobs=h.featureState.outbox;assert.equal(jobs.length,3);assert.equal(jobs[0].id,id);assert.deepEqual(jobs.map(j=>j.segments[0].data.text),['第一段','第二段','第三段']);assert.equal(new Set(jobs.map(j=>j.deliveryKey)).size,3);assert.deepEqual(jobs[0].paragraphIds,jobs.map(j=>j.id));assert.equal(h.saves,1);assert.equal(h.flushes,1);
+ const h=fixture(),id=h.queue(chat,[{type:'text',data:{text}}]),jobs=h.featureState.outbox;assert.equal(jobs.length,3);assert.equal(jobs[0].id,id);assert.deepEqual(jobs.map(j=>j.segments[0].data.text),['第一段，','第二段,','第三段。']);assert.equal(new Set(jobs.map(j=>j.deliveryKey)).size,3);assert.deepEqual(jobs[0].paragraphIds,jobs.map(j=>j.id));assert.equal(h.saves,1);assert.equal(h.flushes,1);
  h.queue(chat,[{type:'text',data:{text}}]);assert.equal(jobs.length,3,'same delivery cannot duplicate children');
  }
 });
@@ -85,7 +85,7 @@ test('the shared splitter keeps overflow lines together at the configured bubble
  assert.deepEqual(parts.map(group=>group[0].data.text),['第一行','第二行\n第三行']);
 });
 test('whole-message recipient denial or storage failure cannot send partial paragraphs',()=>{const denied=fixture({deny:()=> 'outside whitelist'});assert.equal(denied.queue(chat,[{type:'text',data:{text:'一\n二'}}]),null);assert.equal(denied.featureState.outbox.length,0);const failed=fixture({saveOk:false});assert.equal(failed.queue(chat,[{type:'text',data:{text:'第一段\n第二段'}}]),null);assert.equal(failed.flushes,0);assert.ok(failed.featureState.outbox.every(j=>j.status==='failed'));});
-test('comma at a paragraph ending is removed after style cleanup, preserving decimal punctuation and inline code',()=>{assert.equal(cleanOutgoingText('第一段，\r\n第二段,',{chatStyle:true}),'第一段\n第二段');assert.equal(cleanOutgoingText('版本1.2，\n`x = 1.2;`',{chatStyle:true}),'版本1.2\n`x = 1.2;`');});
+test('paragraph endings, decimal punctuation and inline code preserve the original typography by default',()=>{assert.equal(cleanOutgoingText('第一段，\r\n第二段,',{chatStyle:true}),'第一段，\n第二段,');assert.equal(cleanOutgoingText('版本1.2，\n`x = 1.2;`',{chatStyle:true}),'版本1.2，\n`x = 1.2;`');});
 
 function sender(h,{isDesktop,plainText=false,maxBubbles=1}){
  const errors=[];
@@ -101,10 +101,10 @@ function sender(h,{isDesktop,plainText=false,maxBubbles=1}){
 }
 
 for(const isDesktop of [true,false])for(const [text,expected] of [
- ['第一段，\n第二段。\n[表情包:开心]',['第一段','第二段']],
- ['第一段，\n第二段。[表情包:开心]',['第一段','第二段']],
- ['第一段，\\n第二段。[表情包:开心]',['第一段，\\n第二段']],
- ['[表情包:开心]\n第一段，\n第二段。',['第一段','第二段']],
+ ['第一段，\n第二段。\n[表情包:开心]',['第一段，','第二段。']],
+ ['第一段，\n第二段。[表情包:开心]',['第一段，','第二段。']],
+ ['第一段，\\n第二段。[表情包:开心]',['第一段，\\n第二段。']],
+ ['[表情包:开心]\n第一段，\n第二段。',['第一段，','第二段。']],
 ])test(`actual ${isDesktop?'PC':'phone'} path separates sticker delivery using actual text lines: ${JSON.stringify(text)}`,async()=>{
  const audit={id:'audit',accountId:'a',persona:'p',status:'completed',userWords:'聊聊天',answer:text,outboxIds:[]};
  const h=fixture({audit}),{send,errors}=sender(h,{isDesktop});
@@ -159,7 +159,7 @@ for(const isDesktop of [true,false])test(`actual ${isDesktop?'PC':'phone'} text 
  await send(actor,sample);
  assert.deepEqual(errors,[]);
  assert.deepEqual(h.featureState.outbox.map(job=>job.segments[0].data.text),[
-  longLine.replaceAll('。','')+' 我刚看到 https://example.org/x?value=a%7C%7Cb','这样写 a || b',
+  longLine+' 我刚看到 https://example.org/x?value=a%7C%7Cb','这样写 a || b',
  ]);
 });
 test('a paced proactive note queues at most two bubbles in one episode and cancels the remainder after a reply',async()=>{

@@ -31,7 +31,7 @@ export function createLocalNapCat({getDir,getAccount,getAccountId,getStateFile,g
     // PRoot exposes the loader's /proc cwd as '/'; require both guest markers and the exact account in that case.
     if(cwd===dir||(cwd==='/'&&workdir===dir&&pwd===dir&&(args[0]==='./qq'||args[0]===join(dir,'qq'))))found.push(Number(pid));}return found;}
   function readPid(file){try{return Number(readFileSync(file,'utf8').trim());}catch{return 0;}}
-  function stats(){let qq=0;try{qq=matching().length;}catch{}const pid=readPid(join(getDataDir(),'mobile-qq-supervisor.pid'));return {qqProcesses:qq,napcatProcesses:proc(pid).some(a=>a===supervisor)?1:0};}
+  function stats(){let qq=0,inspected=true;try{qq=matching().length;}catch{inspected=false;}const pid=readPid(join(getDataDir(),'mobile-qq-supervisor.pid'));return {qqProcesses:qq,napcatProcesses:proc(pid).some(a=>a===supervisor)?1:0,inspected};}
   function webPort(){try{const c=JSON.parse(readFileSync(join(getDir(),'config','webui.json'),'utf8'));return Number(c.port)||6099;}catch{return 6099;}}
   async function listening(){return await new Promise(resolve=>{let done=false;const s=connect({host:'127.0.0.1',port:webPort()}),finish=value=>{if(done)return;done=true;s.destroy();resolve(value);};s.setTimeout(1200);s.once('connect',()=>finish(true));s.once('error',()=>finish(false));s.once('timeout',()=>finish(false));});}
   async function startOnce({manualVerification=false}={}){

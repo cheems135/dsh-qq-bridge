@@ -1,6 +1,8 @@
 // Shared API context, selected for the small local window. No new facts are
 // generated here and no persisted memory/persona text is rewritten.
 import {MOOD_DIMS} from './companion-mood.js';
+import {INTERACTION_ASSESSMENT_RULE} from './interaction-continuity.js';
+import {PROJECT_DECISION_RULE} from './project-loop.js';
 const category=text=>/^【当前情绪|^【近期心情/.test(text)?'mood':/^【本轮相处|^【相处理解/.test(text)?'intent':/^【[^】]*(?:自然表达|表达用法|表达参考)/.test(text)?'expression':/^【[^】]*(?:梗语境|梗用法)/.test(text)?'meme':/^【[^】]*(?:已学习经验|实际作品中形成)/.test(text)?'learning':/常驻生活摘要|当前日程|模拟生活|生活状态|角色当前/.test(text)?'life':/记忆|用户事实/.test(text)?'memory':/待决定事项/.test(text)?'pending':'other';
 const limits={mood:650,intent:140,memory:360,meme:260,learning:200,expression:160,life:240,pending:160,other:100};
 function excerpt(text,limit){
@@ -41,7 +43,9 @@ export function localSharedContext(parts,{maxChars=1300}={}){
  return {messages,counts,chars:used,selectedKinds:Object.keys(counts)};
 }
 
-export function localMoodInstruction(){return '【本轮相处状态】最终文字用 JSON {"action":"final","text":"实际台词","mood":{"moodDelta":0,"dims":{"happy":0},"reason":"简短依据","evidenceQuote":"本轮原话摘录","confidence":0}}。只评估角色自己的小幅变化，维度 '+MOOD_DIMS.join('/')+'，只写有变化的1～2项，增量 -5到5，置信度0到100；无依据可省略mood。工具仍按工具JSON，mood可放最外层，不能放arguments。若本轮明确缓和某个已提供的旧事件，可在mood中添加eventRelation:"resolve"和relatedEventId:"对应事件id"；普通换话题不算解决。mood不朗读、不发送、不授权。';}
+export function localMoodInstruction(){return '【本轮相处状态】最终文字用 JSON {"action":"final","text":"实际台词","mood":{"moodDelta":0,"dims":{"happy":0},"reason":"简短依据","evidenceQuote":"本轮原话摘录","confidence":0}}。只评估角色自己的小幅变化，维度 '+MOOD_DIMS.join('/')+'，只写有变化的1～2项，增量 -5到5，置信度0到100；无依据可省略mood。工具仍按工具JSON，mood可放最外层，不能放arguments。若本轮明确缓和某个已提供的旧事件，可在mood中添加eventRelation:"resolve"和relatedEventId:"对应事件id"；普通换话题不算解决。mood不朗读、不发送、不授权。'+localInteractionInstruction();}
+
+export function localInteractionInstruction(){return '【可选互动状态摘要】interactionAssessment放最终JSON或工具决策最外层，独立于mood。只留简短可修订的状态，不写思维过程；摘要不是新事实、不改变权限，不放arguments、不朗读、不发送。focus只用于自主活动决策，不因出现thoughtId执行工具。\n'+INTERACTION_ASSESSMENT_RULE+'\n'+PROJECT_DECISION_RULE;}
 
 export function normalizeLocalMood(value,request=''){
  if(!value||typeof value!=='object'||Array.isArray(value))return null;

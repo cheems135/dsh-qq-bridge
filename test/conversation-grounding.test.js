@@ -48,7 +48,7 @@ test('diagnostic questions use only redacted issues owned by this account, priva
 test('actual API proactive reply receives protected execution facts after planning',async()=>{
  const source=readFileSync(new URL('../index.js',import.meta.url),'utf8');let received;
  const chat={key:'private:1',kind:'private',isOwner:true,sessionId:'session',lifeOnly:true,turns:new Map()};
- const sandbox={residenceParts:(chat,options)=>quietResidence.parts({accountId:"a",personaId:"p",key:chat.key},options),chat,isDesktop:true,conversationExecutionGrounding,randomUUID:()=> 'id',stopped:false,accountPaused:false,
+ const sandbox={interactionHint:()=>'',residenceParts:(chat,options)=>quietResidence.parts({accountId:"a",personaId:"p",key:chat.key},options),chat,isDesktop:true,conversationExecutionGrounding,randomUUID:()=> 'id',stopped:false,accountPaused:false,
   autonomousStandby:()=>false,proactiveCheck:()=>'',recordsAllowed:()=>true,autonomyAllowed:()=>true,privateInitiativeAllowed:()=>true,pausedConversation:()=>false,
   featureProfile:()=>({}),keepSessionAlive:async()=>true,autonomyState:()=>({counts:{chats:0}}),saveState:()=>{},pinApprovalPolicy:async()=>{},installAgentContext:()=>true,
   settings:{activeAccountId:'a',localChat:{enabled:false},owners:['1'],realism:{enabled:true},mood:{}},featureState:{invocations:[],generation:0},activePersona:()=>({id:'p'}),lifeExecution:null,

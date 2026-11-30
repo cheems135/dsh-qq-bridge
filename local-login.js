@@ -40,7 +40,7 @@ export function recordUserLoginHold(state, accountId, receiver='') {
 export function preserveLoginWindow(status) {
   if (!status || status.isLogin && !status.isOffline) return false;
   return status.hasLoginError === true || status.qrLoginAccepted === true ||
-    ['waiting_qrcode','generating_qrcode','qrcode_scanned','initializing'].includes(status.loginPhase);
+    ['waiting_qrcode','generating_qrcode','qrcode_scanned','initializing','reconnecting'].includes(status.loginPhase);
 }
 
 export function loginControlRequestStatus(req) {

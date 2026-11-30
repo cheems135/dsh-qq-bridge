@@ -22,3 +22,11 @@ __pycache__/
 *.pyc
 .prompt-preferences-tests/
 .voice-preference-tests/
+
+# Local test/runtime artifacts never published
+inquiry-regression-*/
+phone-cancel-*/
+continuity-backup/
+voice-acoustics.json
+voice-presets-approved.json
+D:/

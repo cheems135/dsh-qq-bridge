@@ -9,15 +9,17 @@ const pidFile=join(config.dataDir,'mobile-qq-supervisor.pid');
 try{const pid=Number(readFileSync(pidFile,'utf8'));const args=readFileSync('/proc/'+pid+'/cmdline','utf8');if(pid!==process.pid&&args.includes(process.argv[1]))process.exit();}catch{}
 writeFileSync(pidFile,String(process.pid),{mode:0o600});
 const socketDir='/tmp/qq-bridge-mobile-wayland';mkdirSync(socketDir,{recursive:true});chmodSync(socketDir,0o700);
-let compositor=null,qq=null,stopping=false,timer=null;
+let compositor=null,qq=null,stopping=false,timer=null,crashStreak=0;
 const logFile=join(config.cacheDir,'napcat-mobile.log');
 const log=()=>{try{if(statSync(logFile).size>20*1024*1024)renameSync(logFile,logFile+'.previous');}catch{}return openSync(logFile,'a',0o600);};
+// Bounded diagnostic facts only: no account ids, tokens, chat or raw errors.
+function event(kind,detail={}){try{const fd=log();writeFileSync(fd,'[supervisor] '+JSON.stringify({at:new Date().toISOString(),event:kind,pid:process.pid,...detail})+'\n');closeSync(fd);}catch{}}
 function groupStop(child){if(!child)return;try{process.kill(-child.pid,'SIGTERM');}catch{try{child.kill('SIGTERM');}catch{}}}
-function stop(){if(stopping)return;stopping=true;clearTimeout(timer);groupStop(qq);groupStop(compositor);setTimeout(()=>process.exit(),500);}
+function stop(){if(stopping)return;stopping=true;event('stopping');clearTimeout(timer);groupStop(qq);groupStop(compositor);setTimeout(()=>process.exit(),500);}
 process.on('SIGTERM',stop);process.on('SIGINT',stop);
 const env={...process.env,XDG_RUNTIME_DIR:socketDir,WAYLAND_DISPLAY:'qq-mobile',NAPCAT_WORKDIR:config.dir,LD_LIBRARY_PATH:join(config.dir,'usr/lib')+(process.env.LD_LIBRARY_PATH?':'+process.env.LD_LIBRARY_PATH:'')};
 const out=log();compositor=spawn('weston',['--backend=headless-backend.so','--socket=qq-mobile','--width=1024','--height=768','--no-config','--idle-time=0'],{env,stdio:['ignore',out,out],detached:true});closeSync(out);
-compositor.on('error',stop);compositor.on('close',()=>{if(!stopping)stop();});
+compositor.on('error',()=>{event('compositor-error');stop();});compositor.on('close',(code,signal)=>{event('compositor-exit',{exitCode:Number.isInteger(code)?code:null,signal:['SIGTERM','SIGKILL','SIGSEGV','SIGABRT','SIGBUS'].includes(signal)?signal:null});if(!stopping)stop();});
 const compositorDeadline=Date.now()+30000;
 // Present only on a foreground verification request for a specific platform notice.
 let verificationTime=Number(process.argv[3]) || 0;
@@ -34,7 +36,14 @@ function launch(){
   catch { timer=setTimeout(launch,15000);return; }
   verificationTime=0;
   const out=log();qq=spawn(join(config.dir,'qq'),['--no-sandbox','-q',config.qq,'--disable-gpu','--disable-dev-shm-usage','--ozone-platform=wayland','--enable-features=UseOzonePlatform'],{env,cwd:config.dir,stdio:['ignore',out,out],detached:true});closeSync(out);
-  let finished=false;const retry=()=>{if(finished)return;finished=true;qq=null;if(!stopping)timer=setTimeout(launch,15000);};
-  qq.on('error',retry);qq.on('close',retry);
+  const launchedAt=Date.now();event('qq-started',{childPid:qq.pid});
+  let finished=false;const retry=(code,signal)=>{if(finished)return;finished=true;qq=null;
+    const uptimeMs=Math.max(0,Date.now()-launchedAt);
+    crashStreak=uptimeMs>=300000?1:crashStreak+1;
+    const retryMs=Math.min(300000,15000*2**Math.min(5,crashStreak-1));
+    event('qq-exit',{exitCode:Number.isInteger(code)?code:null,signal:['SIGTERM','SIGKILL','SIGSEGV','SIGABRT','SIGBUS'].includes(signal)?signal:null,uptimeMs,retryMs:stopping?null:retryMs});
+    if(!stopping)timer=setTimeout(launch,retryMs);
+  };
+  qq.on('error',()=>retry(null,null));qq.on('close',retry);
 }
 timer=setTimeout(launch,700);

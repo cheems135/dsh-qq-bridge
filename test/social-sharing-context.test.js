@@ -3,16 +3,16 @@ import {audioDeliveryKind} from '../audio-delivery.js';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import crypto from 'node:crypto';
 import {recentOperationContext} from '../operation-context.js';import {socialShareReply,socialRewriteNeeded} from '../social-sharing.js';import {prepareQqFileUpload,fileUploadAccepted} from '../qq-file-sharing.js';import {createQqNativeCapabilities} from '../qq-native-capabilities.js';
 const technical='十秒那版做完了，鼓点卡96bpm正好十六拍，接缝磨到0.0025，我听着像一口气不断。';
-test('music report is rewritten with persona and latest image context, not a canned line',async()=>{
+test('unsupported listening experience is corrected with persona and image context while retaining the original candidate',async()=>{
  let data,system;const text=await socialShareReply(technical,{persona:'克制的摄影师，称对方先生',recipient:'当前熟人',recent:[{role:'user',text:'[图片]这张像不像你',hasImage:true},{role:'assistant',text:'帽子画得有点夸张。'}],ask:async(s,u)=>{data=JSON.parse(u);system=s;return '先生，刚才那张画先放一边，我想让你听听这段。';}});
- assert.match(text,/先生/);assert.match(data.persona,/摄影师/);assert.equal(data.candidate,'');assert.equal(data.discardedReport,true);assert(!JSON.stringify(data).includes('96bpm'));assert(data.recent[0].hasImage);assert.match(system,/BPM/);assert(!/96|0\.0025/.test(text));
+ assert.match(text,/先生/);assert.match(data.persona,/摄影师/);assert.equal(data.candidate,technical);assert.equal(data.discardedReport,false);assert.equal(data.issue,'unsupported-listening-experience');assert(JSON.stringify(data).includes('96bpm'));assert(data.recent[0].hasImage);assert.match(system,/BPM/);assert(!/96|0\.0025/.test(text));
 });
 test('explicit technical questions keep exact detail; requests to avoid parameters do not bypass rewrite',async()=>{
- assert.equal(await socialShareReply(technical,{request:'请给我BPM和接缝参数',ask:()=>{throw Error('must not call')}}),technical);
+ assert.equal(await socialShareReply(technical,{evidence:{experienced:true,coverage:'实际试听片段'},request:'请给我BPM和接缝参数',ask:()=>{throw Error('must not call')}}),technical);
  assert(socialRewriteNeeded(technical,{request:'别讲参数，用人设分享'}));assert(!socialRewriteNeeded('这段想先给你听。'));
 });
 test('technical request in the latest real user turn is retained during scheduled followup',async()=>{
- assert.equal(await socialShareReply(technical,{recent:[{role:'user',text:'刚才那段的BPM是多少？'}]}),technical);
+ assert.equal(await socialShareReply(technical,{evidence:{experienced:true,coverage:'实际试听片段'},recent:[{role:'user',text:'刚才那段的BPM是多少？'}]}),technical);
 });
 test('unsupported file-limit claim is rewritten using actual available upload route',async()=>{
  let data;const value=await socialShareReply('桥接只肯发图片和语音，文件甩不进聊天。',{ask:async(_s,u)=>{data=JSON.parse(u);return '我想把原文件也给你，等这次上传有结果再说。';}});assert(!value.includes('桥接'));assert.equal(data.capabilities.fileSharing.route,'bridge_life_share');assert.equal(data.capabilities.fileSharing.currentDelivery,'not-confirmed');
@@ -78,12 +78,12 @@ test('actual artifact file share queues original audio and dialogue once, not a 
  const make=new Function('source','assert','crypto','naturalBubbleParts','audioDeliveryKind',body+';return shareFixture;')(source,assert,crypto,naturalBubbleParts,audioDeliveryKind),f=make();assert((await f.callback({action:'send',file:f.file},f.context)).ok);assert.equal(f.sent[0].segments[0].type,'file');assert.equal(f.sent[0].segments[0].data.sha256,'hash');assert.equal(f.sent[1].segments[0].data.text,'这段想给你先听听。');await f.callback({action:'send',file:f.file},f.context);assert.equal(f.sent.length,2);
 });
 
-test('standalone music-making recap is covered even when numbers are written as Chinese words',()=>{
- assert(socialRewriteNeeded('它八个音全是往下滑的，一声都没往上爬。'));assert(socialRewriteNeeded('第五声沉得差点碰到底，加了鼓点之后反倒不那么丧了。'));assert(!socialRewriteNeeded('第五声沉得差点碰到底。',{request:'详细分析第五声的处理'}));
+test('Chinese note counts and descriptions are not machine-report triggers',()=>{
+ assert(!socialRewriteNeeded('它八个音全是往下滑的，一声都没往上爬。'));assert(!socialRewriteNeeded('第五声沉得差点碰到底，加了鼓点之后反倒不那么丧了。'));assert(!socialRewriteNeeded('第五声沉得差点碰到底。',{request:'详细分析第五声的处理'}));
 });
 
-test('a nickname and invitation cannot disguise production recap as social sharing',async()=>{
- for(const text of ['爸爸，接缝磨了半天，现在听着一口气不断，你想听吗？','爸爸，它八个音全往下滑，第五声沉得快碰底，你要不要听？']){
+test('a nickname and invitation cannot disguise an unsupported production count',async()=>{
+ for(const text of ['爸爸，我试了四次才做好，你想听吗？','爸爸，我重画了五遍，你要不要看看？']){
   assert(socialRewriteNeeded(text));await assert.rejects(socialShareReply(technical,{ask:async()=>text}),e=>e.code==='SHARING_STYLE_REQUIRED');
  }
  assert(!socialRewriteNeeded('刚才那张图先记着，换我给你听点东西，这段有点像躲在海底偷懒。'));

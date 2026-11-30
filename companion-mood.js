@@ -83,10 +83,11 @@ export function consumeMoodHint(v,{now=Date.now(),config={},contextOnly=false,pu
   if(!c.enabled)return{state,text:''};
   const tone=moodDelivery(state,{now,config}).tone;
   const baseline=tone?'【当前情绪底色】'+tone+'。自然体现在措辞和节奏里，按当前事情决定表达强弱，不重复旧事，也不因为切到群聊就重置心情。':'';
-  // Keep the character's tone between turns. Reintroduce the underlying
-  // episode into ordinary chat only when the speaker actually returns to it.
+  // A cause may inform the next choice without being spoken aloud. Changing
+  // topics is not a reason to erase it; public projections remain redacted.
   const revisit=turnWords===undefined||revisitsMood(turnWords);
-  const continuity=revisit?moodContinuity(state,{now,config,publicContext}):'';
+  const cause=moodContinuity(state,{now,config,publicContext});
+  const continuity=cause+(cause&&!revisit?'\n当前话题未主动谈及旧事：把它作为背景判断，不要求复述、抱怨或索取安慰；新信息可以改变原判断。':'');
   if(contextOnly||!e||e.id===state.consumed||state.saidAt.length>=c.maxHintsPerDay||now-e.at>2*3600000)return{state,text:[baseline,continuity].filter(Boolean).join('\n')};
   state.consumed=e.id;state.saidAt.push(now);
   return{state,text:[baseline,continuity].filter(Boolean).join('\n')};

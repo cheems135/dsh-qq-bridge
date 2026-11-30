@@ -108,7 +108,7 @@ test('the common conversation enrichment reaches API, local and both chat scopes
   const start=source.indexOf('  function enrichConversation('),end=source.indexOf('    try{const files=qqFileTransfer',start);
   const head=source.slice(start,end)+'\n}';
   const f=fixture(),tracker=f.open();tracker.observe(meta,sleep);f.advance(60000);tracker.observe(meta,online);
-  const enrich=Function('sleepAwarenessHint','conversationTimingHint','return ('+head+');')((_key,question,options)=>tracker.hint(meta,{...options,question}),conversationTimingHint);
+  const enrich=Function('sleepAwarenessHint','conversationTimingHint','interactionFor','persistInteractionFacts','interactionBundlePrompt','settings','return ('+head+');')((_key,question,options)=>tracker.hint(meta,{...options,question}),conversationTimingHint,()=>null,()=>{},()=>'',{localChat:{enabled:false}});
   for(const kind of ['private','group']){
     const parts=[];enrich({key:kind+':1'}, {}, parts,'醒了吗',true);
     assert.equal(parts.length,1);assert.match(parts[0].text,/主动睡眠/);

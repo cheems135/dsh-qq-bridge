@@ -67,7 +67,7 @@ function recoveryFixture() {
   const status = new Promise(resolve => { complete = resolve; });
   const deps = {
     settings, state: {}, cfg: { napcat: { dir: 'fixture' } }, stopped: false, accountPaused: false,
-    loginHold: () => false, loginScopeKey: () => 'scope', localLoginAccount: () => '12345', localNapCat: {},
+    loginHold: () => false, loginScopeKey: () => 'scope', localLoginAccount: () => '12345', localNapCat: {stats:()=>({qqProcesses:0,napcatProcesses:0,inspected:true})},
     guardConfig: () => ({}), join: () => '', existsSync: () => false, log() {},
     currentLoginClient: () => ({ getStatus: () => { events.push('probe'); return status; } }),
     preserveLoginWindow: () => false, killNapCatProcesses: () => events.push('stop'),

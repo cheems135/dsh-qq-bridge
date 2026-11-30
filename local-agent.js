@@ -204,7 +204,7 @@ function parseStrictAction(content) {
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {kind: 'invalid', error: '工具回复必须是 JSON 对象'};
   if (value.action === 'final') return {kind: 'final', text: String(value.text || '')};
-  if (typeof value.action === 'string') return {kind: 'tool', name: value.action, arguments: value.arguments ?? {}, router: ['list','schema','call'].includes(value.action)&&Object.keys(value).every(key=>['action','name','arguments'].includes(key))?{action:value.action,...(value.name?{name:value.name}:{}),...(value.action==='call'?{arguments:value.arguments??{}}:{})}:null};
+  if (typeof value.action === 'string') return {kind: 'tool', name: value.action, arguments: value.arguments ?? {}, router: ['list','schema','call'].includes(value.action)&&Object.keys(value).every(key=>['action','name','arguments','interactionAssessment'].includes(key))?{action:value.action,...(value.name?{name:value.name}:{}),...(value.action==='call'?{arguments:value.arguments??{}}:{})}:null};
   return null;
 }
 
@@ -224,7 +224,7 @@ function trailingAction(content,available){
 }
 
 function looksInternalJson(value) {
-  return /"(?:action|arguments|tool_calls|prompt|negativePrompt)"\s*:/.test(String(value || ''));
+  return /"(?:action|arguments|tool_calls|prompt|negativePrompt|interactionAssessment)"\s*:/.test(String(value || ''));
 }
 
 export function finalText(content) {
@@ -283,6 +283,11 @@ export function createLocalAgent({model,continueAcrossBudgets=false,onCheckpoint
   return {
     exposedTools: () => Object.keys(available),
     async run({messages, signal} = {}) {
+      // Carry optional state summaries through every terminal path, including
+      // speech and budget yields. The host validates sources/scope before saving;
+      // this metadata is neither evidence nor permission to execute a tool.
+      let interactionAssessment = null;
+      const runTurn = async () => {
       if (!Array.isArray(messages) || !messages.length) throw new Error('messages 不能为空');
       if (signal?.aborted) throw Object.assign(new Error('本地回合已取消'), {name: 'AbortError'});
       const conversation = budgetConversation(messages, {historyChars}).map(message => ({...message, content: Array.isArray(message.content) ? message.content.map(part=>({...part})) : textContent(message.content)}));
@@ -542,7 +547,15 @@ export function createLocalAgent({model,continueAcrossBudgets=false,onCheckpoint
         if(acceptMixedActions&&!normalized.toolCalls.length&&!parseStrictAction(normalized.content)){const embedded=trailingAction(normalized.content,available);if(embedded)normalized.content=embedded;}
         // Private metadata shares the existing inference. It is neither tool
         // arguments nor QQ prose, and cannot authorize an operation.
-        try{const value=JSON.parse(normalized.content);if(value&&['final',...Object.keys(available)].includes(value.action)){if(value.mood)onMood(value.mood);if(value.waitText)onWaitText(value.waitText);}}catch{if(normalized.toolCalls.length&&normalized.content)onWaitText(normalized.content);}
+        try{
+          const value=JSON.parse(normalized.content);
+          const actionMetadata=value&&typeof value==='object'&&!Array.isArray(value)&&(['final',...Object.keys(available)].includes(value.action)||available.bridge_tools&&(/^bridge_[A-Za-z0-9_]+$/.test(value.action)||['list','schema','call'].includes(value.action))||normalized.toolCalls.length>0);
+          if(actionMetadata){
+            if(value.mood)onMood(value.mood);
+            if(value.waitText)onWaitText(value.waitText);
+            if(value.interactionAssessment&&typeof value.interactionAssessment==='object'&&!Array.isArray(value.interactionAssessment))interactionAssessment=value.interactionAssessment;
+          }
+        }catch{if(normalized.toolCalls.length&&normalized.content)onWaitText(normalized.content);}
 
         if (normalized.toolCalls.length) {
           toolRounds += 1;
@@ -694,6 +707,9 @@ export function createLocalAgent({model,continueAcrossBudgets=false,onCheckpoint
       const fallback = generatedFallback(new Error('本地工具循环超过上限，没有取得最终回复'));
       if (fallback) return fallback;
       throw new Error('本地工具循环超过上限，没有取得最终回复');
+      };
+      const result=await runTurn();
+      return interactionAssessment?{...result,interactionAssessment}:result;
     },
   };
 }
