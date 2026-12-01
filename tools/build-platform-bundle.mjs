@@ -5,6 +5,17 @@ import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
+export function bundleFileAllowed(file,patterns){
+  const match=pattern=>{
+    if(!pattern.includes('*'))return file===pattern||file.startsWith(pattern.replace(/\/$/,'')+'/');
+    const escaped=pattern.replace(/[.+?^${}()|[\]\\]/g,'\\$&')
+      .replace(/\*\*\//g,'\u0001').replace(/\*\*/g,'\u0002').replace(/\*/g,'[^/]*')
+      .replaceAll('\u0001','(?:.*/)?').replaceAll('\u0002','.*');
+    return new RegExp('^'+escaped+'$').test(file);
+  };
+  const included=file==='package.json'||/^README(?:\.en)?\.md$|^LICENSE(?:\..*)?$/.test(file)||patterns.some(p=>!p.startsWith('!')&&match(p));
+  return included&&!patterns.some(p=>p.startsWith('!')&&match(p.slice(1)));
+}
 export function buildPlatformBundle(platform,destination){
   if(!['desktop','mobile'].includes(platform))throw Error('平台必须为 desktop 或 mobile');
   if(!destination)throw Error('请指定空的输出目录');
@@ -13,7 +24,7 @@ export function buildPlatformBundle(platform,destination){
   if(fs.existsSync(out)&&fs.readdirSync(out).length)throw Error('输出目录不是空目录，未覆盖文件');
   const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
   const paths=execFileSync('git',['ls-files','--cached','--others','--exclude-standard','-z'],{cwd:root,encoding:'utf8'}).split('\0').filter(Boolean);
-  const allowed=p=>p==='package.json'||/^README(?:\.en)?\.md$|^LICENSE(?:\..*)?$/.test(p)||pkg.files.some(pattern=>pattern.endsWith('/**')?p.startsWith(pattern.slice(0,-2)):pattern==='locale/*.json'?/^locale\/[^/]+\.json$/.test(p):pattern===p);
+  const allowed=p=>bundleFileAllowed(p,pkg.files);
   fs.mkdirSync(out,{recursive:true});
   for(const p of new Set(paths.filter(allowed))){
     if(/(?:^|\/)\.[^/]+|(?:^|\/)media-runtime-local\.json$|\.local\.json$/.test(p))continue;

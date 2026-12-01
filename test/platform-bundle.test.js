@@ -5,7 +5,13 @@ import path from 'node:path';
 import vm from 'node:vm';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
-import {buildPlatformBundle} from '../tools/build-platform-bundle.mjs';
+import {buildPlatformBundle,bundleFileAllowed} from '../tools/build-platform-bundle.mjs';
+
+test('bundle follows directory, wildcard and exclusion rules in the release file list',()=>{
+  const rules=['tools/**','ui','test/*.test.js','!tools/**/__pycache__/**','!tools/bench-*.json'];
+  for(const file of ['ui/home.js','ui/nested/view.css','test/media.test.js','tools/run.py'])assert(bundleFileAllowed(file,rules),file);
+  for(const file of ['test/helper/private.json','tools/bench-local.json','tools/__pycache__/run.pyc','tools/sub/__pycache__/run.pyc'])assert(!bundleFileAllowed(file,rules),file);
+});
 
 test('desktop and mobile bundles agree across manifest, loader, settings, patch and hashes',t=>{
   const root=fileURLToPath(new URL('../../',import.meta.url));
@@ -28,7 +34,7 @@ test('desktop and mobile bundles agree across manifest, loader, settings, patch 
     assert.equal(manifest.platform,platform);assert.equal(result.files,Object.keys(manifest.files).length);
     for(const [file,hash]of Object.entries(manifest.files))assert.equal(createHash('sha256').update(fs.readFileSync(path.join(out,file))).digest('hex'),hash,file);
     assert(!Object.keys(manifest.files).some(p=>/\.local\.json$|media-runtime-local|settings.json$|review-reproduce/.test(p)));
-    for(const file of ['agency-observation.js','interaction-continuity.js','project-loop.js','relationship-rhythm.js','assets/recent-memes.json','media-runtime-config.js'])assert(manifest.files[file],file);
+    for(const file of ['agency-observation.js','interaction-continuity.js','project-loop.js','relationship-rhythm.js','assets/recent-memes.json','media-runtime-config.js','test/schedule-resume-window.test.js','ui/console-controller.js'])assert(manifest.files[file],file);
     assert.throws(()=>buildPlatformBundle(platform,out),/不是空目录/);
   }
 });
