@@ -8,6 +8,12 @@ import fs from 'node:fs';
 
 const source=readConsoleSource();
 function code(name){const start=source.indexOf('  function '+name+'(');assert(start>=0);const tail=source.slice(start+1),end=tail.search(/\n  (?:async )?function |\n  var /);assert(end>0);return source.slice(start,start+end+1);}
+test('Bilibili tracking filters are transient UI state and queries cannot acknowledge settings drafts',()=>{
+ const context=vm.createContext({});vm.runInContext(code('formKey'),context);
+ for(const id of ['biliTrackSource','biliTrackKind','biliTrackFolder'])assert.equal(context.formKey({id}),'');
+ for(const action of ['tracking','status','login-status'])assert.equal(passiveConsoleRequest('POST','/im-bridge/features/bilibili',{action}),true);
+ for(const action of ['publish','like','logout'])assert.equal(passiveConsoleRequest('POST','/im-bridge/features/bilibili',{action}),false);
+});
 function fixture(){
  let form={first:'old',other:'old'},resolve,reject;
  const formState=createFormState();formState.begin('settings',form);

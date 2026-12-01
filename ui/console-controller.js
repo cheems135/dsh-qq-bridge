@@ -4572,6 +4572,7 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
   var personaTool = '';
 
   function formKey(el) {
+    if(/^biliTrack/.test(el.id))return '';
     const audioCard=el.closest('[data-rh-kind]');
     if(audioCard&&['preset','workflowName','mode','id','instanceType','outputIndex','outputNodeId','nodes','referenceAudio','songAudio','songTitle','songArtist','allowLocal'].includes(el.name))return 'audio:'+audioCard.dataset.rhKind+':'+el.name;
     if(el.matches('[data-wf],[data-map]')){
