@@ -6,7 +6,8 @@ import {readFileSync} from 'node:fs';
 test('embedded panel uses remaining viewport height and responds to its parent and visual viewport',()=>{
  const code=readFileSync(new URL('../client.js',import.meta.url),'utf8');let factory,Panel,effect,cleanup,observerCallback,observed,disconnected=false;
  const heights=[],listeners=new Map(),visualListeners=new Map();
- const React={createElement:(type,props,children)=>({type,props,children}),useState:()=>[760,value=>heights.push(value)],useRef:()=>({current:null}),useEffect:fn=>{effect=fn;}};
+ let stateIndex=0;
+ const React={createElement:(type,props,children)=>({type,props,children}),useState:initial=>[stateIndex++===2?{state:'ready',error:''}:initial,value=>heights.push(value)],useRef:()=>({current:null}),useEffect:fn=>{effect=fn;}};
  const window={innerHeight:900,visualViewport:{height:700,addEventListener:(name,fn)=>visualListeners.set(name,fn),removeEventListener:name=>visualListeners.delete(name)},addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:name=>listeners.delete(name),__ModuleLoader__:{load:value=>{factory=value.factory;}}};
  const ResizeObserver=class{constructor(fn){observerCallback=fn;}observe(node){observed=node;}disconnect(){disconnected=true;}};
  vm.runInNewContext(code,{window,ResizeObserver});const plugin=factory(()=>React);

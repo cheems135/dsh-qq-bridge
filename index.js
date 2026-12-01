@@ -148,7 +148,6 @@ import {accountChatUsage, billingDay, costText, foldAuxiliaryUsage, invocationCo
 export {costText, invocationCost, invocationSpend};
 import {startDesktopIfNeeded,hasQQReceiver,hasActiveLoginWindow,currentQQLoginView,performLocalLogin,manualLoginNotice,loginHold,recordLoginHold,recordUserLoginHold,releaseLoginHold,preserveLoginWindow,loginControlRequestStatus} from './local-login.js';
 import {localOneBotBinding,localOneBotAccount,ensureLocalListener} from './local-onebot.js';
-import {createDeviceProfiles} from './device-profiles.js';
 import {initiativeState,initiativeAllowed,initiativeWindow} from './initiative-state.js';
 import {createPersonaGrowth,growthConfig,validateGrowthArchive} from './persona-growth.js';
 import {createPlatformPhoneController as createPhoneController,createPlatformNapCat as createLocalNapCat,platform,isDesktop,applyBundledNapcat} from './device-platform.js';
@@ -260,6 +259,7 @@ function mergeAbortSignals(...signals) {
 }
 
 const PLUGIN_VERSION = (() => { try { return JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version || ''; } catch { return ''; } })();
+const {createDeviceProfiles}=await import(new URL('./device-profiles.js?revision='+encodeURIComponent(PLUGIN_VERSION),import.meta.url));
 // All video execution modules share a release identity; a reimported entry must
 // not reuse pre-update media factories from Node's static dependency cache.
 const {createQzoneService}=await import(new URL('./qzone-service.js?socialRevision='+encodeURIComponent(PLUGIN_VERSION),import.meta.url));
@@ -2222,6 +2222,8 @@ export function apply(ctx, rawConfig) {
     if (readPresetPrompt(presetId).trim() === String(text).trim()) delete settings.presetPrompts[presetId];
   }
 
+  const stickerNoteFile = join(cfg.dataDir, 'sticker-notes.json');
+  let stickerNotes = loadStickerNotes();
   // 内置表情包跟着插件走：首次启用铺一次。
   seedBundledStickers();
 
@@ -3975,9 +3977,6 @@ export function apply(ctx, rawConfig) {
   }
 
   /* ---------- sticker meanings + photo search ---------- */
-
-  const stickerNoteFile = join(cfg.dataDir, 'sticker-notes.json');
-  let stickerNotes = loadStickerNotes();
 
   function loadStickerNotes() {
     try {

@@ -2,17 +2,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {homedir} from 'node:os';
 const devices=['phone','desktop'];
-const phoneProjectsRoot=(process.env.QQ_BRIDGE_PROJECTS||path.posix.join(homedir(),'projects')).replace(/\\/g,'/');
 const validDevice=value=>{if(!devices.includes(value))throw Error('请选择手机版或电脑版配置');return value;};
-export function profileDefaults(device,{home=homedir(),nativeDevice=process.platform==='win32'?'desktop':'phone'}={}){
+export function profileDefaults(device,{home=homedir(),nativeDevice=process.platform==='win32'?'desktop':'phone',projects=process.env.QQ_BRIDGE_PROJECTS}={}){
  validDevice(device);
- return{wsUrl:'ws://127.0.0.1:3001',accessToken:'',napcatDir:device==='phone'?path.posix.join(phoneProjectsRoot,'napcat/squashfs-root'):nativeDevice==='desktop'?path.win32.join(home,'NapCat'):'%USERPROFILE%\\NapCat',launcher:''};
+ // An unpaired phone has no known home on Windows. Do not manufacture a
+ // phone path from the desktop home and then reject it during desktop boot.
+ const phoneRoot=typeof projects==='string'&&path.posix.isAbsolute(projects)?projects:nativeDevice==='phone'&&path.posix.isAbsolute(home)?path.posix.join(home,'projects'):'';
+ return{wsUrl:'ws://127.0.0.1:3001',accessToken:'',napcatDir:device==='phone'?(phoneRoot?path.posix.join(phoneRoot,'napcat/squashfs-root'):''):nativeDevice==='desktop'?path.win32.join(home,'NapCat'):'%USERPROFILE%\\NapCat',launcher:''};
 }
 function normalized(device,value,defaults){
  const next={...defaults};
  for(const key of ['wsUrl','accessToken','napcatDir','launcher'])if(typeof value?.[key]==='string')next[key]=value[key].trim();
  let url;try{url=new URL(next.wsUrl);}catch{throw Error('QQ 连接地址无效');}
  if(!['ws:','wss:'].includes(url.protocol)||url.username||url.password)throw Error('QQ 连接地址请使用 ws:// 或 wss://，令牌单独填写');
+ if(value?.configured===false&&!next.napcatDir)return{...next,configured:false,tokenConfigured:value?.tokenConfigured!==false};
  if(!next.napcatDir||next.napcatDir.length>1600||/[\x00-\x1f]/.test(next.napcatDir+next.launcher)||next.accessToken.length>8192)throw Error('设备路径或令牌格式无效');
  if(device==='phone'&&!path.posix.isAbsolute(next.napcatDir))throw Error('手机版 NapCat 路径应以 / 开头');
  if(device==='desktop'&&!path.win32.isAbsolute(next.napcatDir)&&!next.napcatDir.startsWith('%USERPROFILE%\\'))throw Error('电脑版 NapCat 路径应包含盘符');
@@ -23,7 +26,9 @@ export function createDeviceProfiles(options){
  const io=options.fs||fs,own=validDevice(options.device),dir=path.join(options.dataDir,'device-sync','profiles'),viewFile=path.join(options.dataDir,'device-sync','device-profile-view.json');
  const fileFor=device=>path.join(dir,'runtime-'+device+'.json');
  const defaults=d=>profileDefaults(d,{home:options.home,nativeDevice:own});
- const native=()=>{const value=options.current();return{wsUrl:value.wsUrl,accessToken:value.accessToken||'',napcatDir:value.napcatDir,launcher:value.launcher||'',configured:true,tokenConfigured:true};};
+ const native=()=>{const value=options.current(),paths=own==='desktop'?path.win32:path.posix;
+  const napcatDir=value.napcatDir&&!paths.isAbsolute(value.napcatDir)&&!value.napcatDir.startsWith('%USERPROFILE%\\')?paths.resolve(options.cwd||process.cwd(),value.napcatDir):value.napcatDir;
+  return{wsUrl:value.wsUrl,accessToken:value.accessToken||'',napcatDir,launcher:value.launcher||'',configured:true,tokenConfigured:true};};
  let state,lastEffective;
  const write=(file,value)=>{const bytes=JSON.stringify(value,null,2)+'\n';if(io.existsSync(file)&&io.readFileSync(file,'utf8')===bytes)return;io.mkdirSync(path.dirname(file),{recursive:true});const temp=file+'.tmp';io.writeFileSync(temp,bytes,{mode:0o600});io.renameSync(temp,file);};
  const effective=value=>{

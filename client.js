@@ -20,7 +20,28 @@ window.__ModuleLoader__.load({
 
     function Panel() {
       const [height, setHeight] = React.useState(760);
+      const [attempt, setAttempt] = React.useState(0);
+      const [page, setPage] = React.useState({state:'loading',error:''});
       const frame = React.useRef(null);
+
+      React.useEffect(() => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12000);
+        let active = true;
+        setPage({state:'loading',error:''});
+        (async () => {
+          try {
+            const response = await fetch('/im-bridge/console', {cache:'no-store',credentials:'same-origin',signal:controller.signal});
+            if (!response.ok) throw Error('HTTP '+response.status);
+            const html = await response.text();
+            if (!response.headers.get('content-type')?.includes('text/html') || !/<html[\s>]/i.test(html)) throw Error('页面内容无效');
+            if (active) setPage({state:'ready',error:''});
+          } catch (error) {
+            if (active) setPage({state:'error',error:controller.signal.aborted?'页面请求超时':String(error?.message||'连接失败')});
+          } finally {clearTimeout(timer);}
+        })();
+        return () => {active=false;clearTimeout(timer);controller.abort();};
+      }, [attempt]);
 
       React.useEffect(() => {
         const measure = () => {
@@ -39,7 +60,7 @@ window.__ModuleLoader__.load({
         const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
         if (frame.current?.parentElement) observer?.observe(frame.current.parentElement);
         return () => {window.removeEventListener('resize', measure);window.removeEventListener('scroll', measure, true);window.visualViewport?.removeEventListener('resize', measure);observer?.disconnect();};
-      }, []);
+      }, [page.state]);
 
       return h('div', { style: { width: '100%', maxWidth: '100%', minWidth: 0 } }, [
         h(
@@ -47,8 +68,12 @@ window.__ModuleLoader__.load({
           { key: 'hint', style: { fontSize: 12, opacity: 0.6, marginBottom: 8 } },
           'QQ、人设、记忆与媒体管理 · 支持手机与电脑切换、数据线同步。',
         ),
-        h('iframe', {
-          key: 'frame',
+        page.state !== 'ready' ? h('div', {key:'status',role:'status',style:{padding:24,border:'1px solid rgba(128,128,128,.3)',borderRadius:12}}, [
+          h('strong',{key:'title'},page.state==='loading'?'正在加载 QQ 桥接…':'QQ 桥接页面暂时不可用'),
+          h('p',{key:'detail'},page.state==='loading'?'正在检查页面服务。':'页面服务未正常响应（'+page.error+'）。这不等于 QQ 已退出，也不需要重新扫码。'),
+          page.state==='error'?h('button',{key:'retry',type:'button',onClick:()=>setAttempt(value=>value+1)},'重新加载页面'):null,
+        ]) : h('iframe', {
+          key: 'frame-'+attempt,
           ref: frame,
           src: '/im-bridge/console',
           title: 'QQ 桥接 · 手机与电脑',
