@@ -24,6 +24,7 @@ export function invocationErrorStatus(error){
 }
 export function modelPurpose(system=''){
  const text=String(system);
+ if(text.includes('【桥接内部函数：生成工具结果说明】')||text.includes('【失败说明事实校对】'))return '说明工具失败或结果未知';
  if(text.includes('【持续视听】'))return '持续视听理解与互动';
  const head=text.slice(0,130);
  if(/个人记忆整理|记忆检索扩展|记忆归档/.test(text))return '整理或检索记忆';
@@ -43,7 +44,7 @@ export function modelPurpose(system=''){
 export async function auditModelCompletion({record,scope={},backend,provider='',model='',system='',input,run,now=Date.now}){
  const id='model:'+randomUUID(),at=now(),purpose=modelPurpose(system);let usage=null;
  record({id,at,tool:'model.complete',kind:'chat',status:'started',purpose,provider,model,backend,input,systemPrompt:system,executionSummary:'已发起模型请求，等待结果',billing:backend==='api'?'API 请求可能计费，以服务商账单为准':'本地推理，不通过桥接调用云端模型'},scope);
- try{const output=await run(value=>{usage=value;});record({id,status:'returned',output,usage,elapsedMs:now()-at,executionSummary:'模型已返回文字；这不等于媒体生成或 QQ 送达'},scope);return output;}
+ try{const output=await run(value=>{usage=value&&{...value,pricing:{provider,model}};});record({id,status:'returned',output,usage,elapsedMs:now()-at,executionSummary:'模型已返回文字；这不等于媒体生成或 QQ 送达'},scope);return output;}
  catch(error){const status=invocationErrorStatus(error);record({id,status,error:String(error.message||error),usage,elapsedMs:now()-at,executionSummary:status==='deferred'?'后台分析暂缓，让当前 QQ 请求先执行；尚未取得分析结果':'本次调用没有完整完成，没有用其他模型伪装成功'},scope);throw error;}
 }
 export function chatAuditInvocations(audits=[],accountId=''){

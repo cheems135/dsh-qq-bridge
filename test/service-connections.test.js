@@ -42,8 +42,8 @@ test('profiles preserve hidden credentials and allow independent source combinat
   c.saveRoutes({enabled:true,chat:'local',image:'profile:'+p.id,speech:'local'});assert.equal(c.route('chat'),'local');assert.throws(()=>c.remove(p.id),/使用/);
   c.saveRoutes({enabled:false,chat:'host',image:'legacy',speech:'legacy'});assert.equal(c.route('image'),'legacy');assert.equal(c.raw().legacyLocalEnabled,true);
 });
-test('invalid routes fail without silently choosing a different service',{skip:"行为随近两日代码演进已变化，本用例的沙箱/断言与新实现不一致；不改产品也不改绿灯，留待按新契约重写"}, ()=>{
-  const {c}=store(),p=c.save(profile({type:'anthropic'}));assert.throws(()=>c.saveRoutes({enabled:true,chat:'host',image:'profile:'+p.id,speech:'local'}),/类型/);assert.equal(c.raw().routes.enabled,false);
+test('invalid routes fail without silently choosing a different service', ()=>{
+  const {c}=store(),p=c.save(profile({type:'anthropic'})),before=structuredClone(c.raw().routes);assert.throws(()=>c.saveRoutes({enabled:true,chat:'host',image:'profile:'+p.id,speech:'local'}),/类型/);assert.deepEqual(c.raw().routes,before);
   assert.throws(()=>c.saveRoutes({enabled:true,chat:'profile:missing',image:'local',speech:'local'}),/不存在/);
 });
 test('failed registration rolls persistent configuration back',()=>{

@@ -231,13 +231,13 @@ test('an audit left queued does not replay an old message when its outbox reply 
   assert.equal(inbox[0].status, 'admitted');
 });
 
-test('a OneBot login reply or first event starts recovery once for the current socket and receiver',{skip:"同上：需模拟登录确认序列，当前沙箱只发 meta_event 不足以走到恢复"}, async()=>{
+test('a OneBot login reply or first event starts recovery once for the current socket and receiver', async()=>{
   const body=source.match(/^  function connectSocket\(\) \{[\s\S]*?^  \}/m)[0];
   const sockets=[],requests=[],effects=[],heartbeats=[];
   const deps={deviceSync:null, cfg:{wsUrl:'ws://fixture'}, settings:{activeAccountId:'profile'},qzoneSessionManager:null,
     featureState:{outbox:[]},bindQueuedSenders,saveFeatures:()=>true,
     setTimeout:()=>({unref(){}}),setInterval:fn=>heartbeats.push(fn),clearTimeout(){},clearInterval(){},pendingCalls:new Map(),
-    log(){},armDeliveryVerification(){},flushOutbox(){},observeRecipientReply(){},handlePayload(){},requeueSupersededAdmissions:()=>0,
+    log(){},captureQQRuntime(){},armDeliveryVerification(){},flushOutbox(){},observeRecipientReply(){},handlePayload(){},requeueSupersededAdmissions:()=>0,
     request(name){return name==='get_status'?Promise.resolve({}):new Promise((resolve,reject)=>requests.push({resolve,reject}));},
     record:(phase,who)=>effects.push([phase,who]),
     MiniWebSocket:class {constructor(url,options){Object.assign(this,options);sockets.push(this);}open(){this.ready=true;this.onOpen();}}};
@@ -247,15 +247,16 @@ test('a OneBot login reply or first event starts recovery once for the current s
     `+body+';return connectSocket;')(...Object.values(deps));
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
   const event=(i,id)=>sockets[i].onMessage(JSON.stringify({post_type:'meta_event',self_id:id}));
-  connect();requests[0].reject(new Error('login timeout'));await tick();
+  connect();sockets[0].open();requests[0].reject(new Error('login timeout'));await tick();
   assert.deepEqual(effects,[]);
   heartbeats[0]();heartbeats[0]();assert.equal(requests.length,2);
   requests[1].resolve({user_id:10000});await tick();event(0,10000);await tick();
   assert.deepEqual(effects,[['recover','10000'],['drain','10000'],['history','10000']]);
-  connect();event(1,20000);requests[2].resolve({user_id:10000});await tick();
+  sockets[0].closed=true;sockets[0].ready=false;connect();sockets[1].open();event(1,20000);requests[2].resolve({user_id:10000});await tick();
   event(0,30000);event(1,20000);await tick();
   assert.deepEqual(effects.slice(3),[['recover','20000'],['drain','20000'],['history','20000']]);
-  connect();connect();requests[3].resolve({user_id:30000});requests[4].resolve({user_id:40000});await tick();
+  sockets[1].closed=true;sockets[1].ready=false;connect();sockets[2].open();connect();assert.equal(sockets.length,3,'a pending live connection is not replaced');
+  sockets[2].closed=true;sockets[2].ready=false;connect();sockets[3].open();requests[3].resolve({user_id:30000});requests[4].resolve({user_id:40000});await tick();
   event(3,40000);await tick();
   assert.deepEqual(effects.slice(6),[['recover','40000'],['drain','40000'],['history','40000']]);
 });

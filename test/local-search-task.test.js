@@ -48,7 +48,7 @@ test('persistent promises, discovery calls and unrelated tools cannot replace a 
 });
 test('an actual failed search is recorded once and never retried by the missing-receipt guard',async()=>{
  let executions=0,models=0;const agent=createLocalAgent({requiredDataTools:['bridge_search'],acceptMixedActions:true,tools:tools(async()=>{executions++;throw Error('网站要求验证');}),model:async()=>++models===1?JSON.stringify({action:'bridge_tools',arguments:{action:'call',name:'bridge_search',arguments:{query:'绿萝养护'}}}):'搜索失败。'});
- const result=await agent.run({messages:[{role:'user',content:'帮我搜索绿萝养护'}]});assert.equal(executions,1);assert.equal(models,2);assert.equal(result.receipts[0].routedTool,'bridge_search');assert.equal(result.receipts[0].ok,false);
+ const result=await agent.run({messages:[{role:'user',content:'帮我搜索绿萝养护'}]});assert.equal(executions,1);assert.equal(models,3,'one explanation call, no search retry');assert.equal(result.receipts[0].routedTool,'bridge_search');assert.equal(result.receipts[0].ok,false);
 });
 test('repeating an actually failed read-only router call stops without another execution or a long model loop',async()=>{
  let models=0,executions=0;const agent=createLocalAgent({maxToolRounds:12,acceptMixedActions:true,tools:tools(async()=>{executions++;throw Error('没有这个工具');}),model:async()=>{models++;return JSON.stringify({action:'bridge_tools',arguments:{action:'schema',name:'not_available'}});}});

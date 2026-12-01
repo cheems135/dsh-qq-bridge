@@ -16,9 +16,17 @@ function fixture(){
   readForm:()=>({...form}),deviceUiPreview:()=>false,renderDraftNotice(){},feed(){},feedName:()=>'',
   fieldsSaved:()=>['first'],requestApi:()=>new Promise((yes,no)=>{resolve=yes;reject=no;})});
  for(const name of ['sameValue','rememberDraft','markSaved','api'])vm.runInContext(code(name),context);
- return {context,edit:value=>{form={...form,...value};context.rememberDraft('settings');},save:()=>context.api('POST','/im-bridge/settings',{first:form.first}),resolve:()=>resolve({ok:true}),reject:()=>reject(Error('test save failed'))};
+ return {context,edit:value=>{form={...form,...value};formState.capture('settings',value);context.rememberDraft('settings');},refresh:value=>{form={...form,...value};context.rememberDraft('settings');},save:()=>context.api('POST','/im-bridge/settings',{first:form.first}),resolve:()=>resolve({ok:true}),reject:()=>reject(Error('test save failed'))};
 }
-test('saving one section leaves unrelated unsaved fields in the draft',{skip:"探针实测 form-state 的 begin/capture/acknowledge/refresh 行为正确(基线保持 old、草稿保留)，失败源于本测试的 vm 沙箱模拟与真实调用链不一致；需校正沙箱而非改产品"}, async()=>{
+
+test('passive server refresh is not an edit and preserves a real unsaved field',()=>{
+ const f=fixture();f.refresh({first:'server'});
+ assert.equal(f.context.pageDrafts.settings,undefined);
+ f.edit({other:'typing'});f.refresh({first:'new server'});
+ assert.equal(f.context.formBaselines.settings.first,'new server');
+ assert.equal(f.context.pageDrafts.settings.other,'typing');
+});
+test('saving one section leaves unrelated unsaved fields in the draft', async()=>{
  const f=fixture();f.edit({first:'saved',other:'unsaved'});const p=f.save();f.resolve();await p;
  assert.equal(f.context.formBaselines.settings.first,'saved');assert.equal(f.context.formBaselines.settings.other,'old');assert.equal(f.context.pageDrafts.settings.other,'unsaved');
 });
@@ -26,11 +34,11 @@ test('edits made while a save is pending remain unsaved',async()=>{
  const f=fixture();f.edit({first:'submitted'});const p=f.save();f.edit({first:'typed later'});f.resolve();await p;
  assert.equal(f.context.formBaselines.settings.first,'submitted');assert.equal(f.context.pageDrafts.settings.first,'typed later');
 });
-test('failed save preserves the draft and original baseline',{skip:"探针实测 form-state 的 begin/capture/acknowledge/refresh 行为正确(基线保持 old、草稿保留)，失败源于本测试的 vm 沙箱模拟与真实调用链不一致；需校正沙箱而非改产品"}, async()=>{
+test('failed save preserves the draft and original baseline', async()=>{
  const f=fixture();f.edit({first:'unsaved'});const p=f.save();f.reject();await assert.rejects(p,/test save failed/);
  assert.equal(f.context.formBaselines.settings.first,'old');assert.equal(f.context.pageDrafts.settings.first,'unsaved');
 });
-test('a late save from another account cannot clear the current form',{skip:"探针实测 form-state 的 begin/capture/acknowledge/refresh 行为正确(基线保持 old、草稿保留)，失败源于本测试的 vm 沙箱模拟与真实调用链不一致；需校正沙箱而非改产品"}, async()=>{
+test('a late save from another account cannot clear the current form', async()=>{
  const f=fixture();f.edit({first:'unfinished'});const pending=f.save();
  f.context.data={settings:{activeAccountId:'second'}};f.resolve();await pending;
  assert.equal(f.context.formBaselines.settings.first,'old');assert.equal(f.context.pageDrafts.settings.first,'unfinished');

@@ -3,7 +3,9 @@ import {normalizeRouterArguments,directRouterTool,normalizeContextArguments} fro
 import {checkSearchEvidence,quotedSearchRetry} from './local-search-evidence.js';
 import {contextTopicsFor} from './context-demand.js';
 import {budgetConversation} from './local-config.js';
+import {unresolvedLocalReceipts} from './bridge-issues.js';
 import {localIssueReply} from './local-issue-reply.js';
+import {explainFailure,failureFacts} from './failure-expression.js';
 
 const PARAMETERS = Object.freeze({
   speech: {
@@ -443,7 +445,7 @@ export function createLocalAgent({model,continueAcrossBudgets=false,onCheckpoint
           failedCalls.set(key,String(error?.message||error).slice(0,180));
           trace(signal?.aborted?'cancelled':'failed',args,{error:String(error?.message||error),...(error.evidence?{result:{ok:false,relevance:error.evidence}}:{})});
           throwIfAborted();
-          const receipt = {invocationId,tool: name,...(name==='bridge_tools'&&args.action==='call'?{routedTool:String(args.name||'')}:{}), ok: false, error: String(error?.message || error).slice(0, 500), errorCode:String(error?.code||''),errorPhase:String(error?.phase||''),at: Date.now()};
+          const receipt = {invocationId,tool: name,...(name==='bridge_tools'&&args.action==='call'?{routedTool:String(args.name||'')}:{}), ok: false, error: String(error?.message || error).slice(0, 500), errorCode:String(error?.code||''),errorPhase:String(error?.phase||''),deliveryUnknown:error?.deliveryUnknown===true,at: Date.now()};
           receipts.push(receipt);
           report({phase:'tool_done',tool:name,ok:false,error:receipt.error});
           if(error.code==='SEARCH_UNRELATED'&&!searchRetried){const query=name==='bridge_search'?args.query:args.arguments?.query,retry=quotedSearchRetry(query);if(retry){searchRetried=true;report({phase:'repair',reason:'search-relevance',tool:'bridge_search'});return execute(name,name==='bridge_search'?{...args,query:retry}:{...args,arguments:{...args.arguments,query:retry}});}}
@@ -662,9 +664,21 @@ export function createLocalAgent({model,continueAcrossBudgets=false,onCheckpoint
         const requiredExecuted=await ensureRequiredMedia();
         let text = requiredExecuted ? requiredFailure() : finalText(normalized.content);
         if(!text&&requiredExecuted&&attachments.length)return {text:'',spokenText:spokenTexts().join('\n'),attachments,receipts,rounds:round,toolRounds,mediaCount};
-        if(requiredFailure())text=requiredFailure();
-        if(receipts.some(item=>!item.ok)&&!receipts.some(item=>item.ok&&!item.informational)){
-          const failed=receipts.filter(item=>!item.ok).at(-1);text=localIssueReply(failed?.error||'执行失败',{kind:failed?.tool});
+        let failureExplained=false;
+        const failures=unresolvedLocalReceipts(receipts);
+        if(failures.length){
+          const failed=failures.at(-1);
+          // Explain only from the failed receipt, with its outcome echoed for
+          // validation. A draft and one factual review; no tool or generation retry.
+          {
+            const facts=failureFacts({kind:failed.tool,stage:failed.deliveryUnknown||failed.errorPhase==='unknown'?'unknown':'failed',error:failed.error,recent:conversation.filter(row=>row.role==='user'&&!row._localReceipt).slice(-1).map(row=>({role:row.role,text:textContent(row.content)}))});
+            const explanation=await explainFailure({facts,signal,complete:async(rule,input,signal)=>{
+              const response=normalizeModelResponse(await model({messages:[{role:'system',content:rule},{role:'user',_localReceipt:true,content:JSON.stringify({...JSON.parse(input),personaStyle:JSON.parse(input).review?'':conversation.filter(row=>row.role==='system').map(row=>textContent(row.content)).join('\n')})}],tools:[],protocol:rule,signal,purpose:'failure-explanation',onProgress:report}));
+              return response.toolCalls.length?'':response.content;
+            }});
+            throwIfAborted();text=explanation.text;
+          }
+          failureExplained=!!text;
         }
         if(needsExecutionRepair(text,receipts)){
           if(executionRepaired||round===maxToolRounds)throw Error('模型声称媒体正在生成，但本轮没有实际工具任务；这句虚构进度未发送。');
@@ -694,6 +708,7 @@ export function createLocalAgent({model,continueAcrossBudgets=false,onCheckpoint
         }
         return {
           text,
+          failureExplained,
           spokenText:spokenTexts().join('\n'),
           attachments,
           receipts,

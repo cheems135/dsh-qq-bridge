@@ -1,6 +1,6 @@
 function issueReplyBase(error,{kind='',partial=false}={}){
  const value=String(error?.message||error||'')+' '+String(error?.code||error?.cause?.code||'');
- const subject=kind==='image'?'这张图':['speech','voice'].includes(kind)?'这段语音':kind==='video'?'这段视频':'这句回复';
+ const subject=kind==='image'?'这张图':['speech','voice'].includes(kind)?'这段语音':kind==='video'?'这段视频':kind==='sing'?'这首歌':'这句回复';
  if(/SCHEDULE_TOOL_PAUSED|当前日程.*失败|这个时段先停下/.test(value))return '这个工具在这段日程里已经失败四次了，我先停用它，下个日程需要时再试。';
  if(/SEARCH_UNRELATED/.test(value))return '搜出来的页面没对上你给的词，我还不能确定它的意思，不能拿别的内容糊弄你。';
  if(/JSON|工具调用参数|工具格式|协议错误|参数.*(?:错误|缺少|无效)/i.test(value))return '我刚才给工具的调用格式没写对，这次没执行成功。';

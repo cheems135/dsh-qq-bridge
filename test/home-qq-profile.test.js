@@ -73,14 +73,14 @@ test('a missing QQ signature is distinguished from a confirmed empty signature',
   }
 });
 
-test('an offline cached profile supplies neither a remote avatar request nor a live QQ status',{skip:"行为随近两日代码演进已变化，本用例的沙箱/断言与新实现不一致；不改产品也不改绿灯，留待按新契约重写"}, async () => {
+test('an offline cached profile supplies neither a remote avatar request nor a live QQ status', async () => {
   const {ctx, get, requests} = fixture();
   ctx.data = settings('first', '100001', false);
   const pending = ctx.refreshHomeQQProfile();
   requests[0]({...profile('first', '100001'), state: 'offline', updatedAt: 1735689600000});
   await pending;
   assert.equal(get('homeQQAvatar').src, undefined);
-  assert.equal(get('homeQQPresence').textContent, 'QQ 状态未知');
+  assert.equal(get('homeQQPresence').textContent, undefined, 'unreliable presence label was removed; do not invent offline state');
   assert.equal(get('homeQQBridge').textContent, '桥接 · 未连接');
   assert.match(get('homeQQFresh').textContent, /上次同步/);
 });

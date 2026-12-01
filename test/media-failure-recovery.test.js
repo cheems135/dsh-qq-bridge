@@ -1,3 +1,4 @@
+import {explainFailure,failureFacts} from '../failure-expression.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -15,11 +16,11 @@ test('image correction receives the full review and previous draft without submi
 });
 test('actual group and private media failure explanation queues one natural text, not a generation retry',async()=>{
  for(const kind of ['group','private']){
-  const queued=[],task={id:'t',kind:'image',status:'failed',accountId:'a',auditId:'audit',error:'提示词核对未通过，尚未调用生图接口'},chat={kind,key:kind+':123',chatId:'123',auditId:'audit'},deps={featureState:{generation:0},conversationScope:()=> 'scope',activePersona:()=>({id:'p',prompt:'角色'}),calendarSafeText:v=>v,personaPromptText:()=> '角色',auditById:()=>({userWords:'发一张照片'}),operationContext:()=>[],askModel:async()=> '刚才那张没开始画，提示词里的白天和现在夜里撞上了',effectiveModel:()=>({}),stopped:false,accountPaused:false,localIssueReply:()=> 'fallback',personaWaitStyle:()=>({}),personaContextIdentity:()=> 'v',queueOutgoing:(c,segments)=>{queued.push({c,segments});return 'queued';},saveFeatures:()=>{}};
+  const queued=[],task={id:'t',kind:'image',status:'failed',accountId:'a',auditId:'audit',error:'提示词核对未通过，尚未调用生图接口'},chat={kind,key:kind+':123',chatId:'123',auditId:'audit'},deps={explainFailure,failureFacts,featureState:{generation:0},conversationScope:()=> 'scope',activePersona:()=>({id:'p',prompt:'角色'}),calendarSafeText:v=>v,personaPromptText:()=> '角色',auditById:()=>({userWords:'发一张照片'}),operationContext:()=>[],askModel:async()=> JSON.stringify({stage:'failed',text:'刚才那张没开始画，提示词里的白天和现在夜里撞上了'}),effectiveModel:()=>({}),stopped:false,accountPaused:false,localIssueReply:()=> 'fallback',personaWaitStyle:()=>({}),personaContextIdentity:()=> 'v',queueOutgoing:(c,segments)=>{queued.push({c,segments});return 'queued';},saveFeatures:()=>{}};
   await extract('explainMediaFailure',deps)(chat,task);assert.equal(queued.length,1);assert.equal(queued[0].segments[0].type,'text');assert.equal(queued[0].c.mediaCaptionHandled,true);assert.equal(task.noticeDeliveryId,'queued');assert.equal(task.failureContextPending,false);
  }
 });
 test('media failure explanation does not leak into a replaced conversation',async()=>{
- let scope='old',sent=0;const deps={featureState:{generation:0},conversationScope:()=>scope,activePersona:()=>({}),calendarSafeText:String,personaPromptText:()=>'',auditById:()=>({}),operationContext:()=>[],askModel:async()=>{scope='new';return '失败说明';},effectiveModel:()=>({}),stopped:false,accountPaused:false,queueOutgoing:()=>{sent++;}};
+ let scope='old',sent=0;const deps={explainFailure,failureFacts,featureState:{generation:0},conversationScope:()=>scope,activePersona:()=>({}),calendarSafeText:String,personaPromptText:()=>'',auditById:()=>({}),operationContext:()=>[],askModel:async()=>{scope='new';return '失败说明';},effectiveModel:()=>({}),stopped:false,accountPaused:false,queueOutgoing:()=>{sent++;}};
  await extract('explainMediaFailure',deps)({key:'group:123'},{error:'failed'});assert.equal(sent,0);
 });

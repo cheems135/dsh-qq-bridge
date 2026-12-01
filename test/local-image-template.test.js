@@ -47,9 +47,10 @@ test('fixed prefixes preserve original spacing and artist tokens, and cannot ove
  assert.throws(()=>applyLocalImageFixedPrompts(graph(),spec,[{nodeId:'1',fieldName:'value',prompt:'replace scene'}]),/未识别字段/);
  assert.throws(()=>applyLocalImageFixedPrompts(graph(),spec,[{nodeId:'2',fieldName:'text_a',prompt:'missing artist and trigger'}]),/遗漏已锁定/);
 });
-test('actual Comfy runtime submits the prepared scene and registered fixed prefix to separate graph nodes on a private copy',{skip:"行为随近两日代码演进已变化，本用例的沙箱/断言与新实现不一致；不改产品也不改绿灯，留待按新契约重写"}, async()=>{
+test('actual Comfy runtime submits the prepared scene and registered fixed prefix to separate graph nodes on a private copy', async()=>{
  const dir=mkdtempSync(join(tmpdir(),'template-runtime-')),original=graph(),prefix='(@artist), soft light\nDescription:\n',events=[];let submitted,posts=0;
  const runtime=createComfyRuntime({root:dir,getConfig:{baseUrl:'http://127.0.0.1:8188',mediaDir:dir,memoryProfile:'8gb',workflows:{draw:{...spec,api:original}}},fetchImpl:async(url,init={})=>{
+  if(url.endsWith('/object_info'))return Response.json({UNETLoader:{input:{required:{unet_name:[['anima_base.safetensors']]}}}});
   if(url.endsWith('/prompt')){posts++;submitted=JSON.parse(init.body).prompt;return Response.json({prompt_id:'fixture-only'});}
   if(url.includes('/history/fixture-only'))return Response.json({'fixture-only':{outputs:{4:{images:[{filename:'fixture.png',subfolder:'',type:'output'}]}}}});
   if(url.includes('/view?'))return new Response(probeColorPng(),{headers:{'content-type':'image/png'}});throw Error('Unexpected fixture request');

@@ -31,6 +31,7 @@ export function createPromptBudget({secret}={}){
  const key=/^[a-f\d]{64}$/i.test(secret||'')?Buffer.from(secret,'hex'):randomBytes(32),nonce=createHash('sha256').update(key).digest('hex').slice(0,10),open='⟦qqctx:'+nonce+':',close='⟦/qqctx⟧',sign=s=>createHmac('sha256',key).update(s).digest('hex').slice(0,16);
  const totals={turns:0,requests:0,removedChars:0,prunedBlocks:0};
  function pack(content,{protectedParts=new Set(),executionFacts,nativePersona=false,identityText=''}={}){
+  const inputChars=content.reduce((n,p)=>n+(p.type==='text'?String(p.text||'').length:0),0);
   const states=[],keep=[],seen=new Set();let before=0;
   for(const part of content){
    // Only the host-created rule prefix is disposable. Preserve the observed
@@ -50,7 +51,7 @@ export function createPromptBudget({secret}={}){
    states.push(text);
   }
   const text=states.join('\n'),wrapped=text?{type:'text',text:open+sign(text)+'⟧'+text+close}:null;
-  content.splice(0,content.length,...(wrapped?[wrapped]:[]),...keep);totals.turns++;return {beforeChars:before,afterChars:text.length};
+  content.splice(0,content.length,...(wrapped?[wrapped]:[]),...keep);totals.turns++;return {beforeChars:before,afterChars:text.length,inputChars,outputChars:content.reduce((n,p)=>n+(p.type==='text'?String(p.text||'').length:0),0),retainedChars:keep.reduce((n,p)=>n+(p.type==='text'?String(p.text||'').length:0),0)};
  }
  function trimText(value){let removed=0,blocks=0,from=0,out='';for(;;){const start=value.indexOf(open,from);if(start<0){out+=value.slice(from);break;}out+=value.slice(from,start);const headerEnd=value.indexOf('⟧',start),end=value.indexOf(close,headerEnd);if(headerEnd<0||end<0){out+=value.slice(start);break;}const signature=value.slice(start+open.length,headerEnd),payload=value.slice(headerEnd+1,end),whole=value.slice(start,end+close.length);if(signature===sign(payload)){removed+=whole.length;blocks++;}else out+=whole;from=end+close.length;}return {text:out,removed,blocks};}
  function request(options){if(typeof options.system!=='string'||!options.system.includes(BUDGET_MARKER)||!Array.isArray(options.messages))return {messages:options.messages,changed:false,removed:0,blocks:0};

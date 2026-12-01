@@ -7,6 +7,7 @@ export const billingDay = (at = Date.now()) => {
 
 /* 与 usage.json 相同的计费口径：元/百万 token，[空闲, 高峰]。用于给单条调用记录补上花费。 */
 const TOKEN_PRICE={hit:[0.02,0.04],miss:[1,2],out:[4,8]};
+const PRO_PRICE={hit:[0.15,0.30],miss:[4.5,9],out:[13.5,27]};
 export function isPeakTime(timeMs){
   const local=new Date((Number(timeMs)||Date.now())+8*3600*1000);
   const day=local.getUTCDay();
@@ -14,23 +15,25 @@ export function isPeakTime(timeMs){
   const hour=local.getUTCHours();
   return (hour>=9&&hour<12)||(hour>=14&&hour<18);
 }
-function tokenCost(usage,at){
+function tokenCost(usage,at,route=usage?.pricing||{}){
   if(!usage||typeof usage!=='object')return 0;
   const tier=isPeakTime(at)?1:0;
+  const model=typeof route.model==='object'?route.model?.model:route.model;
+  const price=/^deepseek-(?:v4-)?pro(?:-|$)/i.test(model||'')?PRO_PRICE:TOKEN_PRICE;
   const input=Number(usage.inputTokens)||0,cache=Number(usage.cacheReadTokens)||0,output=Number(usage.outputTokens)||0;
-  const cost=(cache/1e6)*TOKEN_PRICE.hit[tier]+(input/1e6)*TOKEN_PRICE.miss[tier]+(output/1e6)*TOKEN_PRICE.out[tier];
+  const cost=(cache/1e6)*price.hit[tier]+(input/1e6)*price.miss[tier]+(output/1e6)*price.out[tier];
   return Number.isFinite(cost)&&cost>0?cost:0;
 }
 function validDayEntry(entry){
   return Number.isFinite(entry?.cost)&&entry.cost>=0&&Number.isSafeInteger(entry.calls)&&entry.calls>0;
 }
-export function invocationCost(usage,at){
+export function invocationCost(usage,at,route=usage?.pricing||{}){
   const days=usage?.billingDays;
   if(days&&typeof days==='object'){
     const entries=Object.values(days);
     if(entries.length&&entries.every(validDayEntry))return entries.reduce((sum,entry)=>sum+entry.cost,0);
   }
-  return tokenCost(usage,at);
+  return tokenCost(usage,at,route);
 }
 
 // DSH appends one usage receipt per assistant step. The daily ledger and the
@@ -41,7 +44,7 @@ export function accountChatUsage(current,audit,sessionId,event,now=Date.now()){
   const timestamp=new Date(event.time??now).getTime(),at=Number.isFinite(timestamp)?timestamp:now;
   const key=turn!=null&&step!=null?JSON.stringify([sessionId,turn,step]):
     event.seq!=null?JSON.stringify([sessionId,'event',event.seq]):null;
-  const day=billingDay(at),cost=tokenCost(tokens,at);
+  const pricing=tokens.pricing||audit?.model||{},day=billingDay(at),cost=tokenCost(tokens,at,pricing);
   let daily=current,auditChanged=false;
   if(day===billingDay(now)){
     const base=current?.day===day?current:{day,total:0,turns:0,last:0};
@@ -61,7 +64,7 @@ export function accountChatUsage(current,audit,sessionId,event,now=Date.now()){
     }
     const prior=days[day];
     days[day]={cost:(prior?.cost||0)+cost,calls:(prior?.calls||0)+1};
-    audit.usage={...usage,billingDays:days};
+    audit.usage={...usage,pricing,billingDays:days};
     if(key)(audit.usageStepKeys??=[]).push(key);
     auditChanged=true;
   }
@@ -98,7 +101,7 @@ export function invocationSpend(rows,usage,now=Date.now()){
 
 export function foldAuxiliaryUsage(current,row,price,now=Date.now()){
  if(!row?.id||!Number.isFinite(row.at)||row.backend!=='api'||row.tool!=='model.complete'||!row.usage||!['returned','failed','cancelled'].includes(row.status)||billingDay(row.at)!==billingDay(now))return current;
- const cost=price(row.usage,row.at);if(!Number.isFinite(cost)||cost<0)return current;
+ const cost=price(row.usage,row.at,row);if(!Number.isFinite(cost)||cost<0)return current;
  const day=billingDay(now),base=current?.day===day?current:{day,total:0,turns:0,last:0};
  const entries={...(base.auxiliaryEntries||{})},previous=Number(entries[row.id]?.cost)||0;
  if(entries[row.id]&&previous===cost)return current;

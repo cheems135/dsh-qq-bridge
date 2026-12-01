@@ -11,6 +11,19 @@ const apply=(state,assessment,snapshot)=>applyInteractionAssessment(state,assess
 const data=context=>JSON.parse(context.split('\n').find(line=>line.startsWith('{')));
 function two(){const s=snap();let state=apply(null,{reaction:reaction(1)},s).state;state=apply(state,{reaction:reaction(2,{appraisal:'新作品让我感兴趣',feeling:'开心'})},s).state;return {snapshot:s,state};}
 
+test('whole interaction block fits its budget with eight open episodes and assessment rules',()=>{
+ const snapshot=snap(Array.from({length:8},(_,i)=>msg(i+1,T-100+i,'一件独立的事情'.repeat(20))));let state;
+ for(let i=1;i<=8;i++)state=apply(state,{reaction:reaction(i,{appraisal:'在意这件独立的事情'.repeat(10)})},snapshot).state;
+ const original=clone(state);
+ for(const assessment of [false,true]){
+  const value=interactionContext(state,snapshot,{maxChars:2200,assessment});
+  assert(value.length>0);assert(value.length<=2200);assert.equal(data(value).episodes.length,8);
+  assert.deepEqual(data(value).episodes.map(e=>e.episodeId),state.reactions.map(e=>e.episodeId));
+ }
+ assert.equal(interactionContext(state,snapshot,{maxChars:100,assessment:true}),'');
+ assert.deepEqual(state,original);
+});
+
 test('new cheerful episode does not close an earlier unresolved matter',()=>{
  const {state,snapshot}=two();assert.equal(state.reactions.length,2);assert.notEqual(state.reactions[0].episodeId,state.reactions[1].episodeId);
  assert.equal(state.reactions[0].status,'open');assert.equal(thoughtOpportunity(state,snapshot).unresolved,true);

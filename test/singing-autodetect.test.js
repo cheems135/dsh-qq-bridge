@@ -3,6 +3,7 @@ import {cleanGeneratedReplyDividers} from '../local-reply.js';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {requestsSinging,requestsDifferentCover,selectMediaIntent,mediaIntentHint,completeMediaReply,directMediaIntent,imageFirstReply,independentRequestedVoice} from '../media-intent.js';
+import {selectReferenceSinging} from '../singing-policy.js';
 import {isRunningHubCover,runningHubAudioNodes} from '../runninghub-audio.js';
 import {naturalBubbleParts,stickerMessageGroups} from '../chat-bubbles.js';
 import {stripUnrequestedActions} from '../dialogue-only.js';
@@ -19,9 +20,9 @@ function scopedSource(start,end,deps,expression){
   assert.ok(a>=0&&b>a);
   return Function(...Object.keys(deps),source.slice(a,b)+'\nreturn '+expression)(...Object.values(deps));
 }
-function intentFor(settings){
+function intentFor(settings,options={}){
   return scopedSource('  function singingWorkflowFor(','  function voiceRuntimeReadiness(',{
-    localAudioWorkflows:null,settings,requestsSinging,requestsDifferentCover,selectMediaIntent,isRunningHubCover,featureProfile:()=>({}),
+    localAudioWorkflows:null,singingPlanFor:request=>selectReferenceSinging({request,...options}),settings,requestsSinging,requestsDifferentCover,selectMediaIntent,isRunningHubCover,featureProfile:()=>({}),
     askModel:()=>{throw Error('an explicit song should not require a classifier');},
   },'previewMediaForm');
 }
@@ -30,27 +31,25 @@ test('explicit Singing requests include ordinary Chinese and a named API without
   for(const text of ['这个 API 支持唱歌吗','怎么用 RunningHub 的接口翻唱','她说“请给我唱一段”','我给你唱首歌','放首歌听听','别唱了','哼，真烦','刚才唱的是什么歌'])assert.equal(requestsSinging(text),false,text);
 });
 
-test('the API preflight uses preset cover assets, keeps lyric workflows distinct, and prevents charging for the wrong song',{skip:"行为随近两日代码演进已变化，本用例的沙箱/断言与新实现不一致；不改产品也不改绿灯，留待按新契约重写"}, async()=>{
-  const settings={voice:{enabled:true,runninghub:{sing:workflow}},imagegen:{enabled:true,runninghub:{apiKey:'fixture'}}};
-  const intent=await intentFor(settings)(request,key);
-  assert.deepEqual(intent.kinds,['voice']);
-  assert.equal(intent.cover,true);
-  assert.match(mediaIntentHint(intent),/保存的原曲片段和参考音色/);
-  assert.deepEqual(runningHubAudioNodes(workflow,'sing'),[
-    {nodeId:'5',fieldName:'audio',fieldValue:'api/song.wav'},{nodeId:'4',fieldName:'audio',fieldValue:'api/sample.wav'},
-  ]);
-  const named=await intentFor(settings)('唱一首《另一首歌》给我听',key);
-  assert.deepEqual(named.kinds,[]);
-  assert.equal(named.coverNeedsAudio,true);
-  assert.match(mediaIntentHint(named),/换成那首歌的片段/);
-  settings.voice.runninghub.sing={...workflow,nodeInfoList:[{nodeId:'5',fieldName:'lyrics',fieldValue:'{{text}}'}]};
-  const lyrics=await intentFor(settings)(request,key);
-  assert.equal(lyrics.cover,undefined);
-  assert.equal(completeMediaReply('好呀。',lyrics),'好呀。');
-  assert.match(mediaIntentHint(lyrics),/实际要唱的歌词/);
-  settings.localChat={enabled:true};
-  settings.voice.runninghub.sing={...workflow,allowLocal:false};
-  assert.deepEqual((await intentFor(settings)(request,key)).kinds,[]);
+test('API preflight selects verified stock, never workflow defaults, and preserves explicit local permission',async()=>{
+ const settings={voice:{enabled:true,runninghub:{sing:workflow}},imagegen:{enabled:true,runninghub:{apiKey:'fixture'}}};
+ const empty=await intentFor(settings)(request,key);
+ assert.equal(empty.songAction,'empty');assert.equal(empty.stockOnly,true);
+ const version={id:'cover',title:'另一首歌',identityVerified:true,quality:'accepted'};
+ const options={versions:[version]};
+ const reused=await intentFor(settings,options)('唱一首《另一首歌》给我听',key);
+ assert.equal(reused.songAction,'reuse');assert.equal(reused.songTitle,'另一首歌');
+ const heard=await intentFor(settings,{...options,usedTitles:['另一首歌']})(request,key);
+ assert.equal(heard.songAction,'empty');
+ const unverified=await intentFor(settings,{versions:[{...version,identityVerified:false}]})(request,key);
+ assert.equal(unverified.songAction,'empty');
+ const reference={id:'new',input:{file:'new.mp3'},source:{verified:true,title:'新歌',audio:'new.mp3'}};
+ const fresh=await intentFor(settings,{reference})(request,key);
+ assert.equal(fresh.songAction,'generate');assert.equal(fresh.songTitle,'新歌');
+ settings.voice.runninghub.sing={...workflow,nodeInfoList:[{nodeId:'5',fieldName:'lyrics',fieldValue:'{{text}}'}]};
+ const lyrics=await intentFor(settings)(request,key);assert.equal(lyrics.cover,undefined);assert.equal(completeMediaReply('好呀。',lyrics),'好呀。');
+ settings.localChat={enabled:true};settings.voice.runninghub.sing={...workflow,allowLocal:false};
+ assert.deepEqual((await intentFor(settings)(request,key)).kinds,[]);
 });
 
 test('the real QQ reply dispatcher starts one configured cover on plain text and another chat reply does not wait',async()=>{

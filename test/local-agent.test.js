@@ -57,6 +57,8 @@ test('failed tools yield failure receipts without pretending files exist', async
       {id: 'a', function: {name: 'image', arguments: {prompt: '失败测试'}}},
     ]}}]},
     {choices: [{message: {role: 'assistant', content: '图片没有生成成功。'}}]},
+    JSON.stringify({stage:'failed',text:'图片没有生成成功。'}),
+    JSON.stringify({stage:'failed',text:'图片没有生成成功。'}),
   ];
   const agent = createLocalAgent({
     model: async () => responses.shift(),
@@ -64,7 +66,7 @@ test('failed tools yield failure receipts without pretending files exist', async
   });
   const result = await agent.run({messages: [{role: 'user', content: '画图'}]});
   assert.equal(result.attachments.length, 0);
-  assert.match(result.text, /这张图.*没做成/);
+  assert.equal(result.text, '图片没有生成成功。');assert.equal(result.failureExplained,true);
   assert.equal(result.receipts[0].ok, false);
   assert.match(result.receipts[0].error, /失败/);
 });
@@ -93,6 +95,16 @@ test('configured tool whitelist hides unavailable media tools', () => {
   assert.deepEqual(agent.exposedTools(), ['speech']);
 });
 
+test('successful tool completion keeps ordinary final prose and never runs the failure formatter',async()=>{
+ let calls=0;
+ const agent=createLocalAgent({maxToolRounds:1,model:async({protocol,purpose})=>{
+  calls++;assert.notEqual(purpose,'failure-explanation');assert.doesNotMatch(protocol,/桥接内部函数|事实校对|原样保留输入stage/);
+  return calls===1?{tool_calls:[{id:'a',function:{name:'image',arguments:{prompt:'纸箱里的猫'}}}]}:{content:'这只猫霸占纸箱了。'};
+ },tools:{image:{execute:async()=>toolResult('image','D:/tmp/cat.png')}}});
+ const result=await agent.run({messages:[{role:'user',content:'画一只猫'}]});
+ assert.equal(calls,2);assert.equal(result.text,'这只猫霸占纸箱了。');assert.equal(result.attachments.length,1);assert.equal(result.failureExplained,false);
+});
+
 test('speech is returned immediately without a second model call or duplicate text',async()=>{
   let calls=0;
   const agent=createLocalAgent({model:async()=>{calls++;return '{"action":"speech","arguments":{"text":"连接成功。"}}';},tools:{speech:{execute:async()=>toolResult('speech','D:/voice.wav')}}});
@@ -109,9 +121,9 @@ test('explicit terminal speech can finish a multimedia turn after real receipt',
 
 test('failed speech is reported to the model instead of terminal success',async()=>{
   let calls=0;
-  const agent=createLocalAgent({model:async()=>++calls===1?'{"action":"speech","arguments":{"text":"你好","final":true}}':'语音没有生成成功。',tools:{speech:{execute:async()=>{throw Error('TTS unavailable');}}}});
+  const agent=createLocalAgent({model:async()=>++calls===1?'{"action":"speech","arguments":{"text":"你好","final":true}}':JSON.stringify({stage:'failed',text:'语音没有生成成功。'}),tools:{speech:{execute:async()=>{throw Error('TTS unavailable');}}}});
   const result=await agent.run({messages:[{role:'user',content:'语音'}]});
-  assert.equal(calls,2);assert.equal(result.attachments.length,0);assert.equal(result.receipts[0].ok,false);assert.match(result.text,/这段语音.*没做成/);
+  assert.equal(calls,4);assert.equal(result.attachments.length,0);assert.equal(result.receipts[0].ok,false);assert.equal(result.text,'语音没有生成成功。');assert.equal(result.failureExplained,true);
 });
 
 test('nonterminal speech can continue and changing final flag cannot repeat the audio',async()=>{

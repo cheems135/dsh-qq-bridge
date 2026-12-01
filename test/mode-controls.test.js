@@ -1,14 +1,15 @@
+import {renderServiceSources,capabilityPages} from '../ui/execution-overview.js';
 import {deviceCapabilities} from '../settings-contract.js';
 import {readConsoleSource} from './console-source.js';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
 import {apiOnlySettings} from '../mobile-api-policy.js';import {applyNonpaymentPolicy} from '../nonpayment-policy.js';
 const html=readConsoleSource(),source=fs.readFileSync(new URL('../index.js',import.meta.url),'utf8');
-function ui(edition,unifiedApiMode){const s={deviceCapabilities,data:{status:{edition},settings:{unifiedApiMode}}};vm.createContext(s);vm.runInContext(html.slice(html.indexOf('  function runtimeDevice('),html.indexOf('  function deviceUiPreview('))+html.slice(html.indexOf('  function viewServiceConnections('),html.indexOf('  function captureConnection('))+';this.read={mobileApiOnly,viewServiceConnections};',s);return s;}
-test('desktop mode controls remain available with true, false or absent legacy unified flag',{skip:"行为随近两日代码演进已变化，本用例的沙箱/断言与新实现不一致；不改产品也不改绿灯，留待按新契约重写"}, ()=>{
+function ui(edition,unifiedApiMode){const s={renderServiceSources,capabilityPages,connectionState:null,esc:s=>String(s),deviceCapabilities,data:{status:{edition},settings:{unifiedApiMode}}};vm.createContext(s);vm.runInContext(html.slice(html.indexOf('  function runtimeDevice('),html.indexOf('  function deviceUiPreview('))+html.slice(html.indexOf('  var localAudioState='),html.indexOf('  async function bindCapabilityPage('))+html.slice(html.indexOf('  function viewServiceConnections('),html.indexOf('  function captureConnection('))+';this.read={mobileApiOnly,viewServiceConnections};',s);return s;}
+test('desktop mode controls remain available with true, false or absent legacy unified flag', ()=>{
  for(const flag of [true,false,undefined]){const c=ui('desktop',flag);assert.equal(c.read.mobileApiOnly(),false);const all=c.read.viewServiceConnections();for(const id of ['connectionRouteChat','connectionRouteImage','connectionRouteSpeech','connectionRoutesSave'])assert(all.includes(id));
  }
 });
-test('actual phone still uses API-only controls even if legacy unified flag was turned off',{skip:"行为随近两日代码演进已变化，本用例的沙箱/断言与新实现不一致；不改产品也不改绿灯，留待按新契约重写"}, ()=>{
+test('actual phone still uses API-only controls even if legacy unified flag was turned off', ()=>{
  for(const flag of [true,false,undefined]){const c=ui('mobile',flag);assert.equal(c.read.mobileApiOnly(),true);assert(!c.read.viewServiceConnections().includes('<option value="comfyui">'));}
 });
 test('changing browser width or a saved flag cannot change actual runtime device capabilities',()=>{

@@ -10,6 +10,17 @@ const receipt=(step,time,seq=step)=>({type:'assistant/message',seq,time,data:{tu
 const newAudit=()=>({id:'audit',accountId:'a',persona:'p',chat:'private:1',status:'completed',at});
 const equalMoney=(actual,expected)=>assert.ok(Math.abs(actual-expected)<1e-12,actual+' versus '+expected);
 
+test('Flash and Pro receipts keep their actual model tariff across audit restart',()=>{
+ const flash={model:{provider:'deepseek-official',model:'deepseek-flash'}};
+ const pro={model:{provider:'deepseek-official',model:'deepseek-v4-pro'}};
+ const f=accountChatUsage(null,flash,'f',receipt(0,at),at).daily.last;
+ const p=accountChatUsage(null,pro,'p',receipt(0,at),at).daily.last;
+ equalMoney(f,(1000+300*0.02+90*4)/1e6);
+ equalMoney(p,(1000*4.5+300*0.15+90*13.5)/1e6);
+ equalMoney(invocationCost(JSON.parse(JSON.stringify(pro.usage)),at),p);
+ assert(p>f);
+});
+
 test('a provider receipt is priced from tokens and damaged historical totals still render',()=>{
   const mocked={...receipt(0,at)};
   mocked.data={...mocked.data,usage:{...tokens,billingDays:{unexpected:{cost:500,calls:1}}}};

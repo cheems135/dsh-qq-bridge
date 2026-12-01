@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {conversationExecutionGrounding} from '../initiative-grounding.js';
+import {explainFailure,failureFacts} from '../failure-expression.js';
 import {createMediaTaskLifecycle} from '../media-task-lifecycle.js';
 
 const source = readFileSync(new URL('../index.js', import.meta.url), 'utf8');
@@ -91,24 +92,24 @@ test('failure to store a registration cannot start generation or leave an in-mem
   assert.equal(starts,1);
 });
 
-test('an uncertain generation cannot emit a QQ delivery claim or mark an explanation as the media',{skip:"行为随近两日代码演进已变化，本用例的沙箱/断言与新实现不一致；不改产品也不改绿灯，留待按新契约重写"}, () => {
-  const start=source.indexOf('  function mediaFailureNotice('),end=source.indexOf('  async function explainMediaFailure(',start);
-  const task={...owner,id:'img',kind:'image',auditId:'turn',status:'unknown',serviceTaskId:'remote'};
-  const out=[];
-  const deps={settings:{activeAccountId:'a'},activePersona:()=>({id:'p'}),featureState:{mediaTasks:[task]},
-    saveFeatures(){},personaContextIdentity:()=> 'rev',queueOutgoing:(c,parts)=>{out.push({c,text:parts[0]?.data?.text});return 'delivery';},explainMediaFailure:async()=>{}};
-  const notice=Function(...Object.keys(deps),source.slice(start,end)+';return mediaFailureNotice;')(...Object.values(deps));
-  const chat={key:scope.key,auditId:'turn',mediaTaskId:'img',turnKind:'user'};
-  notice(chat,'image','failed');
-  assert.match(out[0].text,/收到了任务/);
-  assert.doesNotMatch(out[0].text,/QQ|做好|生成好了/);
-  assert.equal(out[0].c.mediaTaskId,'');
-  assert.equal(task.noticeDeliveryId,'delivery');
-  notice(chat,'image','unknown');
-  assert.equal(out.length,1);
-  const orphan={...chat,mediaTaskId:'orphan',mediaDeliveryId:'video-or-image',expectedAccountId:'b'};
-  notice(orphan,'image','failed');
-  assert.equal(out.length,1);
-  notice({...orphan,expectedAccountId:'a'},'image','failed');
-  assert.match(out[1].text,/发送失败/);
+test('unknown generation explains once without retrying media or claiming QQ delivery',async()=>{
+ const start=source.indexOf('  function mediaFailureNotice('),end=source.indexOf('  /* ---------------- 风控保护',start);
+ const task={...owner,id:'img',kind:'image',auditId:'turn',status:'unknown',serviceTaskId:'remote'};
+ const out=[];let finish,calls=0,scopeId='current';
+ const deps={settings:{activeAccountId:'a'},activePersona:()=>({id:'p'}),featureState:{mediaTasks:[task]},
+  saveFeatures(){},personaContextIdentity:()=> 'rev',queueOutgoing:(c,parts)=>{out.push({c,text:parts[0]?.data?.text});return 'delivery';},
+  explainFailure,failureFacts,conversationScope:()=>scopeId,stopped:false,accountPaused:false,auditById:()=>({userWords:'画一张猫'}),
+  personaPromptText:()=> '当前测试人设',operationContext:()=>[],effectiveModel:()=>null,log(){},
+  askModel:()=>{calls++;return calls%2===0?JSON.stringify({stage:'unknown',text:'那张猫还没回结果，我先等等，不重复画。'}):new Promise(resolve=>finish=resolve);}};
+ const notice=Function(...Object.keys(deps),source.slice(start,end)+';return mediaFailureNotice;')(...Object.values(deps));
+ const chat={key:scope.key,auditId:'turn',mediaTaskId:'img',turnKind:'user'};
+ notice(chat,'image','unknown');notice(chat,'image','unknown');await new Promise(r=>setImmediate(r));
+ assert.equal(calls,1);assert.equal(out.length,0,'wait for the actual explanation');
+ finish(JSON.stringify({stage:'unknown',text:'那张猫还没回结果，我先等等，不重复画。'}));await new Promise(r=>setImmediate(r));
+ assert.equal(out.length,1);assert.equal(out[0].c.mediaTaskId,'');assert.equal(out[0].c.mediaCaptionHandled,true);
+ assert.equal(task.noticeDeliveryId,'delivery');assert.equal(task.explanationSource,'model');
+ const orphan={...chat,mediaTaskId:'orphan',mediaDeliveryId:'video-or-image',expectedAccountId:'b'};
+ notice(orphan,'image','failed');assert.equal(out.length,1);
+ notice({...orphan,expectedAccountId:'a'},'image','failed');assert.match(out[1].text,/发送失败/);
+ task.noticeSent=false;notice(chat,'image','unknown');await new Promise(r=>setImmediate(r));scopeId='other';finish('旧会话的说明');await new Promise(r=>setImmediate(r));assert.equal(out.length,2);
 });
