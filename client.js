@@ -10,7 +10,7 @@
  * `require("react")`, and `inject = ["slots"]`.
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-im-bridge-mobile',
+  id: 'dsh-im-bridge',
   factory: (require) => {
     var module = { exports: {} };
     var exports = module.exports;
@@ -71,7 +71,7 @@ window.__ModuleLoader__.load({
       if (!ctx || !ctx.slots || typeof ctx.slots.inject !== 'function') return;
       ctx.slots.inject('settings.section', () =>
         ctx.slots.register(
-          { name: 'settings.section', id: 'im-bridge-mobile', order: 600, label: () => 'QQ 桥接' },
+          { name: 'settings.section', id: 'im-bridge', order: 600, label: () => 'QQ 桥接' },
           () => h(Panel),
         ),
       );

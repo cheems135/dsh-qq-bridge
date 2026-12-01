@@ -30,3 +30,7 @@ continuity-backup/
 voice-acoustics.json
 voice-presets-approved.json
 D:/
+
+# Machine-local overrides are preserved on upgrade, never distributed.
+tools/media-runtime-local.json
+assets/recent-memes.local.json

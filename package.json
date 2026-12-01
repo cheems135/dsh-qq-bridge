@@ -1,6 +1,6 @@
 {
-  "name": "dsh-im-bridge-mobile",
-  "version": "1.63.0-rc.35",
+  "name": "dsh-im-bridge",
+  "version": "1.63.0-rc.36",
   "private": true,
   "type": "module",
   "description": "QQ 桥接：手机与电脑共用 API 核心，电脑版另支持本地",
@@ -12,7 +12,8 @@
   },
   "scripts": {
     "test": "node --test test/*.test.js",
-    "check": "node tools/check-syntax.mjs"
+    "check": "node tools/check-syntax.mjs",
+    "bundle": "node tools/build-platform-bundle.mjs"
   },
   "files": [
     "meme-lexicon.js",
@@ -325,7 +326,9 @@
     "voice-scenes.json",
     "sleep-awareness.js",
     "voice-output-check.js",
-    "initiative-grounding.js"
+    "initiative-grounding.js",
+    "media-runtime-config.js",
+    "docs/upgrade-rc36.md"
   ],
   "dsh": {
     "bundle": {

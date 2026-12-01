@@ -1,3 +1,4 @@
+import {memeLexiconHint} from '../meme-lexicon.js';
 import {createResidenceFeedback} from '../residence-feedback.js';
 const quietResidence=createResidenceFeedback({readJson:()=>null});
 import {dialogueRuntimeFacts} from '../dialogue-runtime-facts.js';
@@ -443,7 +444,7 @@ test('automatic local context resets preserve records and resume from the curren
 test('real shared API enrichment stays on demand while mood feedback uses one local gateway request',async()=>{
  const h=setup(),s=h.sandbox,usage=[],outcomes=[],observed=[];let recalls=0,cloudCalls=0;
  h.chat.isOwner=true;s.settings.learning={enabled:true};Object.assign(s.settings,{memory:{enabled:true,maxChars:500},companion:{enabled:true},websites:{learning:true},mood:{enabled:true},realism:{enabled:false}});
- Object.assign(s,{interactionHint:()=>'',interactionFor:()=>null,retainInteraction:()=>false,dialogueRuntimeFacts,conversationStep,conversationHint,consumeMoodHint,commitmentContext:key=>({key}),commitmentLedger:{hint:()=>'',event:()=>{}},
+ Object.assign(s,{memeLexiconHint,interactionHint:()=>'',interactionFor:()=>null,retainInteraction:()=>false,dialogueRuntimeFacts,conversationStep,conversationHint,consumeMoodHint,commitmentContext:key=>({key}),commitmentLedger:{hint:()=>'',event:()=>{}},
   chats:new Map(),recordsAllowed:()=>true,conversationStates:()=>s.featureState.conversation||=( {} ),conversationScope:()=>JSON.stringify([s.settings.activeAccountId,s.persona.id]),
   companionSettings:()=>({expressionMode:'relaxed'}),operationContext:()=>[],operationText:(text,limit)=>String(text).slice(0,limit),personaMood:(_core,_meta,value)=>value,
   hubMeta:key=>({key,accountId:s.settings.activeAccountId,personaId:s.persona.id}),calendarMeta:()=>({accountId:'a',personaId:'p'}),calendarRole:()=>({meta:{}}),insightHint:()=>'',sensationBlock:()=>'',
@@ -584,9 +585,9 @@ test('a solo private sticker is a conversational reaction even without recent hi
   const stickerCode=source.slice(source.indexOf('  function isSoloStickerTurn('),source.indexOf('\n  function recentDialogueReplies('));
   const imageHint=vm.runInContext(stickerCode+'\nimageTurnHint',h.sandbox);
   const reaction={type:'image',data:{sub_type:1}};
-  assert.match(imageHint(h.chat,{message:[reaction]}),/直接说自己的反应/);
-  assert.match(imageHint(h.chat,{message:[{type:'image',data:{sub_type:7,summary:'[菜狗]'}}]}),/直接说自己的反应/);
-  assert.match(imageHint(h.chat,{message:[{type:'image',data:{sub_type:0,summary:''}}]}),/直接说自己的反应/);
+  assert.match(imageHint(h.chat,{message:[reaction]}),/说自己的感受/);
+  assert.match(imageHint(h.chat,{message:[{type:'image',data:{sub_type:7,summary:'[菜狗]'}}]}),/说自己的感受/);
+  assert.match(imageHint(h.chat,{message:[{type:'image',data:{sub_type:0,summary:''}}]}),/说自己的感受/);
   assert.equal(imageHint(h.chat,{message:[reaction,{type:'text',data:{text:'这个表情是什么意思？'}}]}),IMAGE_CONVERSATION_HINT);
   assert.equal(imageHint({...h.chat,kind:'group'},{message:[reaction]}),IMAGE_CONVERSATION_HINT);
   const caption='这只企鹅吐着舌头看人，是不是替你说"别得意！就这？"';
@@ -612,7 +613,7 @@ test('actual local sticker turn buffers narration and only rewrites a discarded 
     Object.assign(h.sandbox,{stickerReplyText,silentConversationReply,IMAGE_CONVERSATION_HINT,operationContext:()=>[],personaPromptText:()=> '测试人设',readImageBytes:async()=>png,
       askModel:async(system,input,_limit,_model,_timeout,_structured,signal)=>{
         repairs++;
-        assert.match(system,/直接说自己的反应/);
+        assert.match(system,/说自己的感受/);
         assert.equal(JSON.parse(input).draft,caption);
         assert.equal(signal.aborted,false);
         return natural;
@@ -622,13 +623,14 @@ test('actual local sticker turn buffers narration and only rewrites a discarded 
     h.sandbox.auditForTurn=(chat,text,payload,parts)=>Object.assign(audit(chat,text,payload,parts),{soloSticker:isSolo(chat,payload),at:Date.now()});
     h.sandbox.requestLocalJson=async(_url,options)=>{
       const draft=shouldRepair?caption:natural;
+      assert(options.body.messages.some(row=>Array.isArray(row.content)&&row.content.some(part=>part.type==='image_url'&&part.image_url.url.startsWith('data:image/png;base64,'))),'the local vision request must include the actual sticker pixels');
       assert.match(JSON.stringify(options.body.messages.at(-1).content),/单发私聊表情/);
       options.onEvent({event:'text',index:0,text:draft});
       assert.equal(h.queued.length,0);
       return {ok:true,status:200,body:{text:draft,attachments:[],receipts:[]}};
     };
     await h.handleLocalChatTurn(h.chat,'',true,{message_id:720,message:[{type:'image',data:{sub_type:1}}]});
-    assert.equal(repairs,Number(shouldRepair));
+    assert.deepEqual(h.issues,[]);assert.equal(repairs,Number(shouldRepair));
     assert.deepEqual(h.queued.map(entry=>entry.segments[0].data.text),[natural]);
   }
 });

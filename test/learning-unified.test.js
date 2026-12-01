@@ -1,3 +1,4 @@
+import {memeLexiconHint} from '../meme-lexicon.js';
 import test from 'node:test';import assert from 'node:assert/strict';import {createHash} from 'node:crypto';import {readFileSync} from 'node:fs';
 import {createLearningMemory,groundedLearning} from '../learning-memory.js';
 import {groupMemoryScopes} from '../ui/memory-library.js';
@@ -35,7 +36,7 @@ test('new learned concept names and aliases must actually occur in their evidenc
 });
 test('ordinary host input includes learned facts before selecting context topics, without a special learning keyword',async()=>{
  const source=readFileSync(new URL('../index.js',import.meta.url),'utf8'),start=source.indexOf('  async function prepareCalendarContext('),end=source.indexOf('\n  function calendarSnapshot',start),calls=[];
- const deps={currentRuntimeFacts:async()=>'',syncConversationState(){},learningMemory:{recall:(m,q)=>{calls.push(q);return {text:'这是已学过的具体含义',ids:['known'],sources:[{id:'known',scope:'old'}]};}},learningMeta:key=>({key}),settings:{memory:{maxChars:500}},contextTopicsFor:()=>[],operationContext:()=>[],expressionLearning:null};
+ const deps={memeLexiconHint,currentRuntimeFacts:async()=>'',syncConversationState(){},learningMemory:{recall:(m,q)=>{calls.push(q);return {text:'这是已学过的具体含义',ids:['known'],sources:[{id:'known',scope:'old'}]};}},learningMeta:key=>({key}),settings:{memory:{maxChars:500}},contextTopicsFor:()=>[],operationContext:()=>[],expressionLearning:null};
  const run=Function(...Object.keys(deps),source.slice(start,end)+';return prepareCalendarContext;')(...Object.values(deps));
  const content=[];await run({key:'private:12345'},{},content,'只说概念名称');assert.equal(calls.length,1);assert.match(content[0].text,/具体含义/);assert.deepEqual(content.learningIds,['known']);
 });

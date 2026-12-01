@@ -19,5 +19,5 @@ test('web client registers the package identity advertised to the host', () => {
   const slots = [];
   plugin.apply({ slots: { inject: (_name, run) => run(), register: descriptor => slots.push(descriptor) } });
   assert.equal(slots[0].name, 'settings.section');
-  assert.equal(slots[0].id, 'im-bridge-mobile');
+  assert.equal(slots[0].id, 'im-bridge');
 });

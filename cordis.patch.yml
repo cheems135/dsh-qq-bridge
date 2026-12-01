@@ -3,17 +3,17 @@
 # $DSH_HOME/profiles/<profile>/cordis.patch.yml, so changing this template does
 # not move or delete current data.
 - insert:
-    - id: im-bridge-mobile
-      name: dsh-im-bridge-mobile
+    - id: im-bridge
+      name: dsh-im-bridge
       config:
         wsUrl: ws://127.0.0.1:3001
         accessToken: ''
         # Bridge data (settings, memory, queues). Override for your own layout.
-        dataDir: ./.dsh/im-bridge-mobile
+        dataDir: ./.dsh/im-bridge
         # Working directory for agent tools opened from the bridge.
         cwd: .
         # Directory holding persona preset prompts.
         presetDir: ./presets
         napcat:
-          dir: ./napcat/squashfs-root
+          dir: ./napcat
           qq: ''

@@ -315,9 +315,9 @@ export function createLifeExecution({storage,config,roles,sceneFor,activityFor=s
   save();for(const meta of stopped.values())await stop(meta,{scheduledOnly:true,reason:'执行实际任务已关闭'});
  }
  function resumableJobs(meta,explicitOnly=false){
-  const slot=current(meta),clockNow=calendarNow(now()).minute;
+  const slot=current(meta),time=calendarNow(now()),clockNow=time.clock;
   return jobs(meta).filter(j=>j.kind!=='sleep'&&j.status==='paused'
-   &&(explicitOnly||(j.scene?.date===slot?.date&&j.scene?.start<=clockNow&&j.scene?.end>clockNow))
+   &&(explicitOnly||(j.scene?.date===time.day&&j.scene?.date===slot?.date&&j.scene?.start<=clockNow&&j.scene?.end>clockNow))
    &&(explicitOnly?j.resume&&(j.resumeRequestedAt||j.resumeAfterAnswer):j.resume||j.resumeOnIdle)
    &&!(j.steps||[]).some(s=>!s.idempotent&&['started','unknown'].includes(s.status)))
    .sort((a,b)=>(b.resumeRequestedAt||b.question?.answeredAt||b.pausedAt||0)-(a.resumeRequestedAt||a.question?.answeredAt||a.pausedAt||0));

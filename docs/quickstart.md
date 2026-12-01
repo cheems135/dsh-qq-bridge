@@ -1,6 +1,6 @@
 # 第一次使用：先聊通，再配媒体
 
-这份教程配套 1.63.0-rc.35。先[下载完整源码包](https://github.com/cheems135/dsh-qq-bridge/archive/refs/heads/main.zip)，解压后保留整个目录；不要只下载一个 `index.js`。仓库提供了运行代码、工作流示例和说话参考音频，自己的 API Key 和 QQ 登录需要自行配置。
+这份教程配套 1.63.0-rc.36。先[下载完整源码包](https://github.com/cheems135/dsh-qq-bridge/archive/refs/heads/main.zip)，解压后保留整个目录；不要只下载一个 `index.js`。仓库提供了运行代码、工作流示例和说话参考音频，自己的 API Key 和 QQ 登录需要自行配置。
 
 ## 包里已经准备了什么
 
@@ -17,7 +17,7 @@
 ## 一、先安装宿主和插件
 
 1. 电脑准备 DeepSeek Harness（DSH）；手机准备对应的 DSH Go 环境。本插件不是独立聊天客户端。
-2. 用宿主版本提供的插件安装入口加载仓库根目录。`package.json` 和 `cordis.patch.yml` 必须保留，不要把示例配置当成完整用户配置覆盖进去。
+2. 电脑用宿主版本提供的插件安装入口加载仓库根目录；手机先生成专用安装包，见[分平台安装与迁移](upgrade-rc36.md)。`package.json` 和 `cordis.patch.yml` 必须保留，不要把示例配置当成完整用户配置覆盖进去。
 3. 加载成功后打开「QQ 桥接」。页面看不到时先看宿主的插件加载错误，确认装的是完整目录。
 4. 首次接入 QQ，按「账号与连接」页的 NapCat 启动和登录提示操作。手机须先启动本机引擎。
 

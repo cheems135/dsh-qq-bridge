@@ -2,9 +2,9 @@ import {readConsoleSource} from './console-source.js';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
 import {createExpressionLearning} from '../expression-learning.js';import {learningConfig} from '../learning-memory.js';
 const root=new URL('../',import.meta.url);
-test('no fixed study engine, bundled vocabulary or automatic curriculum remains in the plugin',()=>{
+test('no retired study engine or automatic curriculum remains in the plugin',()=>{
  for(const file of ['meme-knowledge.js','meme-study.js','assets/meme-knowledge.json','assets/expression-dialogues.json'])assert.equal(fs.existsSync(new URL(file,root)),false,file);
- const source=fs.readFileSync(new URL('index.js',root),'utf8');assert.doesNotMatch(source,/createMemeStudy|memeStudyTimer|memeKnowledge|directivesSeeded/);
+ const source=fs.readFileSync(new URL('index.js',root),'utf8');assert.doesNotMatch(source,/createMemeStudy|memeStudyTimer|createMemeKnowledge|directivesSeeded/);
  assert.equal(learningConfig({}).focus,'mixed');assert.equal(learningConfig({focus:'social-memes'}).focus,'mixed');
 });
 test('a bundled public reference does not turn an unrelated phrase into a lesson',()=>{

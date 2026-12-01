@@ -39,7 +39,7 @@ export function createWalletAwareness({now=()=>Date.now(),identity,config,source
     const data=existing?structuredClone(existing):{version:EVENT_VERSION,serial:0,observations:{},events:[],scopes:{},alerts:{}};
     data.alerts||={};
     for(const account of valid){
-      const wallet=hash([identityKey,account.id,account.provider,account.billingSource||'']),alertWallet=hash([account.id,account.provider,account.billingSource||'']),entries=activeEntries(account),units=entries.map(e=>e.key).sort().join('|'),old=data.observations[wallet];
+      const wallet=hash([identityKey,account.id,account.provider,account.billingSource||'']),entries=activeEntries(account),units=entries.map(e=>e.key).sort().join('|'),alertWallet=hash([account.id,account.provider,account.billingSource||'',units]),old=data.observations[wallet];
       const before=old?.units===units?old:null,state=walletState(account,c),enabled=c.enabled&&c.reactions;
       const increases=before?.enabled?entries.flatMap(e=>{const matches=before.entries.filter(p=>p.key===e.key),prior=matches.length===1&&entries.filter(p=>p.key===e.key).length===1?matches[0]:null;return prior&&Number(e.amount)>Number(prior.amount)?[{currency:e.currency,kind:e.kind,...(e.label?{label:e.label}:{}),before:prior.amount,after:e.amount}]:[];}):[];
       const low=enabled&&['low','empty'].includes(state)&&(!before||!before.enabled||!['low','empty'].includes(before.state)||state==='empty'&&before.state!=='empty');

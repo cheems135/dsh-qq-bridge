@@ -1,3 +1,4 @@
+import {loadMediaRuntime} from './media-runtime-config.js';
 import {createResidenceFeedback} from './residence-feedback.js';
 import {dialogueRuntimeFacts} from './dialogue-runtime-facts.js';
 import {initiativeGrounding,conversationExecutionGrounding} from './initiative-grounding.js';
@@ -224,7 +225,7 @@ import { outgoingMediaEvidence, recentSentMediaContext } from './outgoing-media-
 import { createNapCatLoginClient } from './napcat-login-client.js';
 import { createQrSvg } from './qr-renderer.js';
 
-export const name = isDesktop?'dsh-im-bridge':'dsh-im-bridge-mobile';
+export const name = JSON.parse(readFileSync(new URL('./package.json',import.meta.url),'utf8')).name;
 /** The Session Remote controller is the only service this bridge needs. */
 export const inject = ['sessionController'];
 
@@ -7553,10 +7554,8 @@ export function apply(ctx, rawConfig) {
     if(voiceFailure)parts.push({type:'text',text:'【附件状态】'+voiceFailure});
     for(const part of incomingVoice){const hearing=voiceHearingEvidence.get(part.data);if(hasHearingEvidence(hearing))parts.push({type:'text',text:hearingContext(hearing)});}
     const incomingImages=chat.incomingImageData?.length?chat.incomingImageData:(chat.incomingImages||[]);
-    const stickerOnly=isSoloStickerTurn(chat,payload);
     let imageFailures=0;
     for(const input of incomingImages.slice(0,3)){
-      if(stickerOnly)continue;
       try{
         const buffer=Buffer.from(await readImageBytes(typeof input==='string'?{file:input}:input));
         if(!buffer.length||buffer.length>8*1024*1024)throw Error('图片为空或超过 8MB');
@@ -7574,7 +7573,6 @@ export function apply(ctx, rawConfig) {
       for(const image of actual.images.slice(0,2))parts.push({type:'image_url',image_url:{url:'data:'+image.mediaType+';base64,'+image.data}});
       if(actual.text)parts.push({type:'text',text:actual.text});
     }
-    if(stickerOnly)for(let index=parts.length-1;index>=0;index--)if(parts[index].type==='image_url')parts.splice(index,1);
     const hasImagePixels=parts.some(part=>part.type==='image_url');
     if(hasImagePixels||carriesImage){
       const hint=imageTurnHint(chat,payload,hasImagePixels);
@@ -9825,7 +9823,7 @@ export function apply(ctx, rawConfig) {
   // Media runtime paths are install-specific; allow a portable placeholder
   // instead of a hard-coded home directory and keep local resolution stable.
   const runtimeBase=process.env.QQ_BRIDGE_PROJECTS||join(homedir(),'projects');
-  try{installedMediaRuntime=JSON.parse(readFileSync(runtimeFile,'utf8').replaceAll('${QQ_BRIDGE_PROJECTS}',runtimeBase));}catch{}
+  installedMediaRuntime=loadMediaRuntime(runtimeFile,{projectsRoot:runtimeBase,onError:(file,error)=>log('媒体工具配置未加载：'+file+' — '+error.message)});
   let websiteReader=null;
   async function prepareWebsiteContext(chat,content){
     if(!content.nativePersona)content.unshift({type:'text',text:recipientIdentity(chat.key,settings)});

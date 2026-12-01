@@ -4,7 +4,7 @@
 
 把 DeepSeek Harness 接到 QQ 上：NapCat（OneBot 11）负责 QQ 收发，DSH Session 负责理解、记忆和调用工具。她不是在网页里另开一个聊天框，而是把同一个角色的记忆、日程、媒体能力和操作回执带到 QQ 里。
 
-当前源码快照：**1.63.0-rc.35**。English: [README.en.md](README.en.md)。
+当前源码快照：**1.63.0-rc.36**。English: [README.en.md](README.en.md)。
 
 快速上手：[docs/quickstart.md](docs/quickstart.md) · 功能说明：[docs/feature-guide.md](docs/feature-guide.md) · API 与音色预设：[docs/api-workflows.md](docs/api-workflows.md)。
 
@@ -200,6 +200,8 @@ dsh plugin --profile <你的 profile> add /path/to/this/repo
 
 也可以把本仓库作为 bundle 引用到 profile 的 `cordis.patch.yml`。仓库根目录是插件源码；`cordis.patch.yml` 是基础插入配置。
 
+源码根目录使用电脑身份；手机安装包需单独生成，详见[分平台安装](docs/upgrade-rc36.md)。升级时保留本机覆盖配置和宿主 profile。
+
 ### 首次配置
 
 1. 在“账号与连接”填写 NapCat WebSocket 地址和访问令牌，确认 QQ 已登录、桥接已连接。
@@ -236,6 +238,10 @@ dsh plugin --profile <你的 profile> add /path/to/this/repo
 ---
 
 ## 最近版本
+
+### 1.63.0-rc.36
+
+修复日程续跑、本地表情包输入、平台包身份和界面资源缓存；补齐公开梗参考；本机媒体路径与发布配置分离；修复不同计费单位的余额提醒去重。安装包带逐文件哈希。详见[更新与分平台安装](docs/upgrade-rc36.md)。
 
 ### 1.63.0-rc.35
 

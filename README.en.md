@@ -4,7 +4,7 @@
 
 Connect DeepSeek Harness to QQ. NapCat (OneBot 11) carries QQ messages; the DSH Session thinks, remembers, and calls tools. This is not a separate web chat box: the same character, memory, schedule, media capabilities, and operation receipts follow the conversation into QQ.
 
-Current snapshot: **1.63.0-rc.35**. Chinese: [README.md](README.md).
+Current snapshot: **1.63.0-rc.36**. Chinese: [README.md](README.md).
 
 Quick start (Chinese): [docs/quickstart.md](docs/quickstart.md) · Feature guide (Chinese): [docs/feature-guide.md](docs/feature-guide.md) · API and voice presets (Chinese): [docs/api-workflows.md](docs/api-workflows.md).
 
@@ -200,6 +200,8 @@ dsh plugin --profile <your-profile> add /path/to/this/repo
 
 You can also reference this repository as a bundle in the profile's `cordis.patch.yml`. The repository root is the plugin source; `cordis.patch.yml` is the base insertion config.
 
+The repository root uses the desktop identity. Generate a separate mobile bundle; see [platform installation](docs/upgrade-rc36.md). Keep existing host profiles and machine-local overrides during upgrades.
+
 ### First setup
 
 1. In “Account & Connection”, enter the NapCat WebSocket URL and access token; confirm QQ is logged in and the bridge is connected.
@@ -236,6 +238,10 @@ After updating source, **fully restart the DSH backend**. Refreshing the panel d
 ---
 
 ## Recent versions
+
+### 1.63.0-rc.36
+
+Fix idle schedule resumption, local sticker image input, platform package identities, stale UI cache versions and per-unit wallet alert deduplication. Add a public lexicon asset, machine-local media overrides and hashed platform bundles. See [platform installation and migration](docs/upgrade-rc36.md).
 
 ### 1.63.0-rc.35
 

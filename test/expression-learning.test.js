@@ -1,3 +1,4 @@
+import {memeLexiconHint} from '../meme-lexicon.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -152,7 +153,7 @@ test('the shared host adds the reference to ordinary API and local turns without
   const end=source.indexOf('\n  function calendarSnapshot()',start);
   assert(start>=0&&end>start);
   const deps={
-    learningMemory:null,syncConversationState:()=>{},lifeExecution:null,calendarMeta:()=>({}),activePersona:()=>({id:'p'}),
+    memeLexiconHint,learningMemory:null,syncConversationState:()=>{},lifeExecution:null,calendarMeta:()=>({}),activePersona:()=>({id:'p'}),
     contextTopicsFor,operationContext:()=>[],companionSettings:()=>({expressionMode:'relaxed'}),
     learningMeta:()=>meta,expressionLearning:fixture({initial:{items:[card()]}}).learner,
     readConversationContext:()=>assert.fail('ordinary recall does not fetch context'),
@@ -185,7 +186,7 @@ test('cold-start public references reach ordinary host inputs with their origina
   const f=fixture(),service=f.learner;
   const source=readFileSync(new URL('../index.js',import.meta.url),'utf8');
   const start=source.indexOf('  async function prepareCalendarContext('),end=source.indexOf('\n  function calendarSnapshot()',start);
-  const deps={learningMemory:null,syncConversationState:()=>{},contextTopicsFor,operationContext:()=>[],companionSettings:()=>({}),
+  const deps={memeLexiconHint,learningMemory:null,syncConversationState:()=>{},contextTopicsFor,operationContext:()=>[],companionSettings:()=>({}),
     learningMeta:()=>meta,expressionLearning:service,readConversationContext:()=>assert.fail('no extra context reads')};
   const prepare=Function(...Object.keys(deps),source.slice(start,end)+'\nreturn prepareCalendarContext;')(...Object.values(deps));
   const words='好消息，我排了好久的演出票终于拿到了！';

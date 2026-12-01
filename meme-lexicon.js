@@ -3,7 +3,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const DEFAULT_PATH = join(dirname(fileURLToPath(import.meta.url)), 'assets', 'recent-memes.json');
-let cached = { path: '', mtimeMs: 0, entries: [] };
+const LOCAL_PATH = join(dirname(fileURLToPath(import.meta.url)), 'assets', 'recent-memes.local.json');
+const cache = new Map();
 
 function normalize(text) {
   return String(text || '')
@@ -12,13 +13,26 @@ function normalize(text) {
 }
 
 export function loadMemeLexicon(path = DEFAULT_PATH) {
+  const entries = readLexicon(path);
+  if (path !== DEFAULT_PATH) return entries;
+  // Keep personal additions outside the distributed asset. Updating the public
+  // reference never replaces local meanings; equal ids prefer the local entry.
+  return [...new Map([...entries, ...readLexicon(LOCAL_PATH)].map(entry => [entry.id, entry])).values()];
+}
+
+function readLexicon(path) {
   try {
     if (!existsSync(path)) return [];
     const mtimeMs = statSync(path).mtimeMs;
-    if (cached.path === path && cached.mtimeMs === mtimeMs) return cached.entries;
+    const cached = cache.get(path);
+    if (cached?.mtimeMs === mtimeMs) return cached.entries;
     const parsed = JSON.parse(readFileSync(path, 'utf8'));
-    cached = { path, mtimeMs, entries: Array.isArray(parsed?.entries) ? parsed.entries : [] };
-    return cached.entries;
+    const entries = (Array.isArray(parsed?.entries) ? parsed.entries : []).filter(entry =>
+      entry && typeof entry.id === 'string' && typeof entry.title === 'string' && typeof entry.meaning === 'string'
+      && Array.isArray(entry.aliases) && entry.aliases.every(alias => typeof alias === 'string'));
+    if (cache.size >= 16) cache.clear();
+    cache.set(path, {mtimeMs, entries});
+    return entries;
   } catch {
     return [];
   }

@@ -47,7 +47,7 @@ test('data-only synchronization verifies before runtime normalization or profile
 
 test('the bridge refreshes messages from synchronized disk data before settings can prune the monitor',async()=>{
  const {runInNewContext}=await import('node:vm');
- const source=fs.readFileSync(new URL('../index.js',import.meta.url),'utf8');
+ const source=fs.readFileSync(new URL('../index.js',import.meta.url),'utf8').replaceAll('\r\n','\n');
  const begin=source.indexOf('reload:async()=>{profilesReloading=true;');
  const end=source.indexOf(',\n    credential:async',begin);
  assert.ok(begin>=0&&end>begin);
@@ -65,4 +65,20 @@ test('the bridge refreshes messages from synchronized disk data before settings 
  await runInNewContext('('+load+')',context)();
  assert.equal(context.messages.length,580);
  assert.equal(context.state.qqLoginHolds[0].source,'user');
+});
+
+test('code synchronization preserves the phone loader identity and machine-local runtime',async t=>{
+ const f=await fixture(t);
+ fs.writeFileSync(path.join(f.pcOptions.sourceDir,'client.js'),"window.__ModuleLoader__.load({id:'dsh-im-bridge'}); const section={id: 'im-bridge'};");
+ for(const opts of [f.pcOptions,f.phoneOptions]){
+  fs.mkdirSync(path.join(opts.sourceDir,'tools'),{recursive:true});
+  fs.writeFileSync(path.join(opts.sourceDir,'tools/media-runtime-local.json'),JSON.stringify({ffmpegPath:opts.device+'-only'}));
+ }
+ const manifest=await f.pc.local.manifest();
+ assert(!manifest.files['source/tools/media-runtime-local.json']);
+ const report=await f.pc.synchronize();assert.equal(report.ok,true);
+ const client=fs.readFileSync(path.join(f.phoneOptions.sourceDir,'client.js'),'utf8');
+ assert.match(client,/dsh-im-bridge-mobile/);assert.match(client,/id: 'im-bridge-mobile'/);
+ assert.equal(JSON.parse(fs.readFileSync(path.join(f.phoneOptions.sourceDir,'package.json'))).name,'dsh-im-bridge-mobile');
+ assert.equal(JSON.parse(fs.readFileSync(path.join(f.phoneOptions.sourceDir,'tools/media-runtime-local.json'))).ffmpegPath,'phone-only');
 });
