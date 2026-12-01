@@ -6,6 +6,7 @@ export const learningActor=meta=>hash([meta.accountId||'',meta.personaId||'']);
 
 /** Transfer general knowledge or reviewed expression patterns, never source quotes. */
 export function portableLearning(item,{redact=value=>value}={}){
+  if(item.userTaught===true)return false;
   const fields=['summary','when','avoid','example'];
   const text=fields.map(field=>String(item[field]||'')).join('\n');
   if(!text.trim()||privatePattern.test(text)||redact(text)!==text)return false;

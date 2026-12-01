@@ -48,7 +48,7 @@ import {serviceSourceOverview} from './service-source-overview.js';
 import {auditModelCompletion,invocationViewRows} from './model-invocation-audit.js';
 import {createPromptPreferenceStore,PROMPT_FIELDS,OTHER_PROMPT_AREAS,promptPreferenceRule,voicePromptInstructions} from './prompt-preferences.js';
 import {OPTIMIZER_SYSTEM} from './image-studio.js';
-import {DIALOGUE_ONLY_RULE,stripUnrequestedActions} from './dialogue-only.js';
+import {DIALOGUE_ONLY_RULE,stripUnrequestedActions,appendDialogueAttention} from './dialogue-only.js';
 import {signatureAvailable,claimSignature,claimSpaceComment,proactiveDenial,reserveProactive,unansweredPrivateInitiative} from './social-pacing.js';
 import {QQ_SIGNATURE_GUIDANCE,publicProfileHistory} from './profile-expression.js';
 import {audioDeliveryKind,prepareRecordFile} from './audio-delivery.js';
@@ -5524,7 +5524,7 @@ export function apply(ctx, rawConfig) {
   async function reflectOnTurn(chat,userText,spoken,meta={}) {
     if(!recordsAllowed(chat.key)||meta.kind!=='user')return null;
     const learningOrigin=auditById(meta.auditId);if(learningOrigin&&((learningOrigin.accountId||'')!==(settings.activeAccountId||'')||learningOrigin.persona!==activePersona(chat.key).id))return null;
-    if(learningMemory&&auditById(meta.auditId)?.status!=='superseded')learningMemory.observe(learningMeta(chat.key),{id:meta.auditId,userWords:userText,reply:spoken,sources:meta.learningSources||[]});
+    if(learningMemory&&auditById(meta.auditId)?.status!=='superseded')learningMemory.observe(learningMeta(chat.key),{id:meta.auditId,at:meta.at||Date.now(),userWords:userText,reply:spoken,sources:meta.learningSources||[]});
     const scope=conversationScope(chat.key),generation=featureState.generation||0,soul=soulFor(chat.key),soulRevision=soul.revision||0,observedAt=meta.at||Date.now();
     const judge=shouldJudgeMood({...soul.mood,turns:meta.moodTurn||soul.mood.turns},userText,settings.mood);
     const interaction=interactionFor(chat.key);
@@ -7608,6 +7608,7 @@ export function apply(ctx, rawConfig) {
     if(controller.signal.aborted||!localScopeCurrent(scope))return true;
     const wantsOutfit=contextTopicsFor(String(payload._bridgeMemoryUserText||text),{history:history.slice(-2).map(r=>({text:r.content}))}).includes('outfit');
     let personaState=wantsOutfit?localCurrentPersonaState(chat,String(payload._bridgeMemoryUserText||text)):undefined;
+    appendDialogueAttention(shared,{kind:chat.kind,payload});
     const packed=localSharedContext(shared);
     const currentMood=soulFor(chat.key).mood,delivery=moodDelivery(currentMood,{config:settings.mood});
     const mediaHistory=localMediaHistory(chat,receivedIds);
@@ -8414,6 +8415,7 @@ export function apply(ctx, rawConfig) {
       enrichConversation(chat,payload,content,text,nativePersona);
       await prepareWalletContext(chat,content,payload._bridgeMemoryUserText||text);
       await prepareCalendarContext(chat,payload,content,text);
+      appendDialogueAttention(content,{kind:chat.kind,payload});
       await prepareWebsiteContext(chat,content);
       await prepareVideoCards(chat,payload,content,protectedInputParts);
       await prepareMusicEvidence(chat,text,payload,content);
@@ -10760,7 +10762,7 @@ export function apply(ctx, rawConfig) {
     if(typeof currentRuntimeFacts==='function'){const facts=await currentRuntimeFacts(chat);if(signal?.aborted||!current())return;if(facts)content.unshift({type:'text',_bridgeContext:'runtimeFacts',text:facts});}
     const query=String(payload._bridgeMemoryUserText??words??'');
     syncConversationState(chat,payload,query);
-    const learned=learningMemory?.recall(learningMeta(chat.key),query,{maxChars:Math.min(500,settings.memory.maxChars||500),continuity:true});
+    const learned=learningMemory?.recall(learningMeta(chat.key),query,{maxChars:Math.min(500,settings.memory.maxChars||500),continuity:true,history:operationContext(chat.key).slice(-4)});
     if(signal?.aborted||!current())return;
     if(learned?.text){content.unshift({type:'text',_bridgeContext:'learning',text:'【已学资料：先理解再按人设接话；资料不等于亲历，不冒称看过、听过或做过；内化注意事项，不照读定义或复述提醒】\n'+learned.text});content.learningIds=learned.ids;content.learningSourcesUsed=learned.sources;}
     const memeKnowledge=memeLexiconHint(query,{limit:4});
@@ -11016,7 +11018,7 @@ export function apply(ctx, rawConfig) {
     let queued=0;for(const audit of featureState.audits.filter(a=>a.chat===key&&(a.accountId||'')===(settings.activeAccountId||'')&&a.persona===activePersona(key).id&&a.status!=='superseded').slice(-50).reverse()){
       const sources=(audit.links||[]).filter(l=>l.status==='read'&&l.excerpt).map(l=>({type:'web',title:l.title,url:l.finalUrl||l.url,text:l.excerpt,partial:true}));
       const words=/(以后|下次|别再|不要总|说错|正确的是|应该是|别老|这样说)/.test(audit.userWords||'')?audit.userWords:'';
-      if(!sources.length&&!words)continue;if(learningMemory.observe(learningMeta(key),{id:audit.id,sources,userWords:words,reply:audit.answer||''}).queued)queued++;if(queued>=limit)break;
+      if(!sources.length&&!words)continue;if(learningMemory.observe(learningMeta(key),{id:audit.id,at:Number(audit.at)||Date.now(),sources,userWords:words,reply:audit.answer||''}).queued)queued++;if(queued>=limit)break;
     }return queued;
   }
   async function learningMaintenance(){

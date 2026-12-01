@@ -1,4 +1,5 @@
 import {memeLexiconHint} from '../meme-lexicon.js';
+import {appendDialogueAttention} from '../dialogue-only.js';
 import {createResidenceFeedback} from '../residence-feedback.js';
 const quietResidence=createResidenceFeedback({readJson:()=>null});
 import {dialogueRuntimeFacts} from '../dialogue-runtime-facts.js';
@@ -75,7 +76,7 @@ function setup(){
     persona:{id:'p',name:'测试角色',preset:'whale'},version:'v1',featureState:{floors:{},inbox:[],outbox:[],audits:[]},memories:{},messages:[],memoryHub:null,localTurns:new Map(),stopped:false,accountPaused:false,
     state:{chats:{}},ctx:{get:()=>undefined,effect:()=>{},sessionController:{cancel:()=>{}}},
     soul:{mood:moodState()},soulFor:()=>sandbox.soul,currentPersonaMood:()=>sandbox.soul.mood,
-    enrichConversation:()=>{},prepareCalendarContext:async()=>{},imageTurnHint:()=>'',isSoloStickerTurn:()=>false,isStickerReactionPart,
+    enrichConversation:()=>{},prepareCalendarContext:async()=>{},appendDialogueAttention,imageTurnHint:()=>'',isSoloStickerTurn:()=>false,isStickerReactionPart,
     segmentsOf:parts=>Array.isArray(parts)?parts:[],transcribeRecord:async()=>'',
     auditForTurn:()=>{const audit={id:randomUUID(),accountId:'a',persona:'p'};sandbox.featureState.audits||=[];sandbox.featureState.audits.push(audit);return audit;},auditAnswerCap:()=>20000,
     extractExpressionTag:text=>({text,emotion:''}),publishCompanionReaction:()=>{},reflectOnTurn:async()=>{},

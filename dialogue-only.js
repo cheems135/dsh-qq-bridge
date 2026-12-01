@@ -1,5 +1,15 @@
 // Presentation policy for final chat and speech, never for tool arguments.
 export const DRAFT_VOICE_RULE='替人拟话，先分清谁署名、谁会读。草稿里的“我”只说署名人确认的事。你想到的办法，等他采纳了才能写成他的承诺。要一句能直接发的话，就在收信人该看到的最后一个字收笔。对方另要选项或解释时再谈。';
+export const DIALOGUE_TURN_RULE='【本轮回应】回应对方正在分享或需要的事，情绪贴着这件事走；夸奖、吐槽、得意都可接住后停，不顺手转成索取关注。保留自己的偏好，有兴趣才问，不必用问题续场。未知的作者、外观、来源和共同经历保持未知，不把猜测说成事实，也不拿自己补空。可以玩笑比喻，但别据此声称自己画过、看过或正在做某件事。自己的提议未获采纳就不算约定。对方说不追问、不建议、不催或先离开时，整条回复都遵守，不在末尾再追加邀约、任务。';
+
+// Refresh a small turn-local reminder instead of growing the persona card or
+// calling another model to decide the user's feelings. No response rewriting.
+export function appendDialogueAttention(parts,{kind='',payload={}}={}){
+ if(kind!=='private'||payload._sleepReview||payload._bridgeApiTaskDone||payload._bridgePoke)return false;
+ if(parts.some(part=>part._bridgeContext==='dialogueAttention'))return false;
+ parts.push({type:'text',_bridgeContext:'dialogueAttention',text:DIALOGUE_TURN_RULE});
+ return true;
+}
 export const DIALOGUE_ONLY_RULE='【聊天文体，优先于人设示例】闲聊时直接跟对方说，用措辞表达情绪，不加括号或星号包裹的动作、心理、场景。亲昵、玩笑和陪伴也直接说，不用隔屏触碰等舞台说明代替接话；想分享画面时由语境选择实际媒介。关心不必变成解决方案，也不承诺亲自做现实中做不到的事。想象和角色设定可以一起聊，但别接成真实的同住生活、已经在做的线下动作或已答应的安排。对方只是分享时，可以接一个细节就停；好奇才追问，不用每轮都找个问题收尾。换人设不改变这点。按请求保留故事里的描写、正常括号、引用、代码和工具参数。'+DRAFT_VOICE_RULE;
 
 export function requestedActionNarration(request=''){

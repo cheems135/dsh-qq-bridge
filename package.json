@@ -1,6 +1,6 @@
 {
   "name": "dsh-im-bridge",
-  "version": "1.63.0-rc.37",
+  "version": "1.63.0-rc.38",
   "private": true,
   "type": "module",
   "description": "QQ 桥接：手机与电脑共用 API 核心，电脑版另支持本地",
@@ -16,6 +16,7 @@
     "bundle": "node tools/build-platform-bundle.mjs"
   },
   "files": [
+    "docs/upgrade-rc38.md",
     "docs/upgrade-rc37.md",
     "failure-expression.js",
     "meme-lexicon.js",
