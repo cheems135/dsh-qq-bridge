@@ -14199,6 +14199,9 @@ export function apply(ctx, rawConfig) {
   gameSessions=createGameSessions({policy:operationPolicy,metaFor:operationMeta,request:operationRequest,open:async(args,c)=>{if(args.url)return browserController.act({action:'navigate',url:args.url},c);checkForegroundBorrow(c,'desktop','launch-shortcut');c.workspaceLease=workspaceLeases.grant(c,{approved:true});return desktopController.act({action:'launch-shortcut',shortcut:args.shortcut},c);}});
   const mediaCleanupTimer=setInterval(()=>{if(settings.mediaRetention?.enabled!==false&&!stopped)try{mediaCleanup();}catch{log('媒体清理等待下次检查');}},30*60000);ctx.effect(()=>()=>clearInterval(mediaCleanupTimer));
   bilibiliService=createBilibiliService({directory:join(cfg.dataDir,'bilibili'),loadImage:socialImage,
+    onObserved:(result,c)=>{if(result.backend==='bilibili-api'){featureState.watchSessions||={};featureState.watchSessions[c.key]={url:result.url,scope:videoScope(c.key),sessionId:result.sessionId,mode:'bilibili-api',at:result.cursor,status:result.status,updatedAt:Date.now()};saveFeatures();websiteReader?.markExperienced?.(learningMeta(c.key),result.url,result.coverage);}},
+    syncBrowserLogin:(cookies,c)=>browserController.addCookies(cookies,c.bilibiliPanel?{...c,panel:true,reading:true,signature:JSON.stringify(settings.websites)}:c),
+    getLegacyActivity:c=>(featureState.invocations||[]).filter(r=>r.tool==='bridge_bilibili'&&r.accountId===c.accountId&&r.personaId===c.personaId&&['like','favorite','coin'].includes(r.arguments?.action)&&r.result?.value?.ok===true).map(r=>({id:r.id,kind:r.arguments.action,bvid:r.arguments.bvid,at:r.at,uid:'',actor:'robot',status:'accepted',on:r.arguments.on!==false,coverage:r.result.value.coverage||''})),
     watchVideo:(data,c)=>{
       if(c.bilibiliPanel){
         const panel={...c,panel:true,reading:true,signature:JSON.stringify(settings.websites)};

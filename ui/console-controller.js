@@ -4,6 +4,7 @@ import {guildView,bindGuild} from './guild.js';
 import {createFormState, sameFormValue, formScope} from './form-state.js';
 import {groupMemoryScopes} from './memory-library.js';
 import {deviceCapabilities, openPermissionControls} from './settings-contract.js';
+import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
 
 
 
@@ -848,7 +849,7 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
     var files=Array.from($('biliImages')?.files||[]);if(files.length>3)throw Error('一次评论最多3张图片');var images=[];for(var file of files){if(file.size>12*1024*1024)throw Error('每张配图请小于12MB');images.push({data:await new Promise(function(resolve,reject){var reader=new FileReader();reader.onload=function(){resolve(reader.result);};reader.onerror=function(){reject(Error('配图读取失败'));};reader.readAsDataURL(file);})});}return images;
   }
   function bindBiliReplyTargets(){document.querySelectorAll('[data-bili-reply]').forEach(function(button){button.onclick=function(){$('biliReplyId').value=button.dataset.biliReply;$('biliReplyTarget').textContent=button.dataset.biliTarget;$('biliDraft').focus();};});}
-  function biliPanelMarkup(){return '<section class="card" id="biliPanel"><div class="section-heading"><h2>B站账号与浏览</h2><span class="tag">当前 QQ 账号 · 当前角色</span></div><p class="muted">本地模型和 API 模型共用这份 B站登录、浏览记录与评论设置，无需启动本地网关。扫码登录后可找推荐、搜索、读取字幕与评论；评论先保存草稿，核对完整正文后再发布。</p><div class="btnrow"><button data-bili-action="login">扫码登录 / 换号</button><button data-bili-action="login-status">检查登录</button><button data-bili-action="status">刷新记录</button><button data-bili-action="logout">退出 B站账号</button></div><label class="check-field"><input id="biliPublishEnabled" type="checkbox">允许发布 B站评论</label><p class="muted">默认关闭，只浏览和保存草稿。开启后仍需核对正文并点击发布；开关按当前 QQ 账号和角色保存。</p><p id="biliStatus" class="muted" role="status">尚未读取状态</p><div id="biliQr"></div><label class="field">感兴趣的内容<input id="biliQuery" placeholder="留空刷推荐，也可输入搜索词"></label><div class="btnrow"><button data-bili-action="recommend">找推荐</button><button data-bili-action="search">搜索</button><button data-bili-action="browse">读两条新内容</button></div><div id="biliCandidates"></div><label class="field">视频 BV 号或链接<input id="biliVideo" placeholder="点击候选视频后自动填写"></label><div class="btnrow"><button data-bili-action="read">读取视频画面、字幕与评论</button></div><div id="biliMaterial"></div><label class="field">评论草稿<textarea id="biliDraft" rows="3" maxlength="1000" placeholder="按实际读到的内容写；保存草稿不会发布"></textarea></label><label class="field">回复目标（从已读评论选择）<input id="biliReplyId" placeholder="留空为新评论" readonly></label><p id="biliReplyTarget" class="muted"></p><button id="biliReplyClear" type="button">改为新评论</button><label class="field">评论配图（最多3张，保存草稿不上传）<input id="biliImages" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple></label><div id="biliImagePreview" class="btnrow"></div><button data-bili-action="draft">保存这条草稿</button><div id="biliDrafts"></div><details><summary>最近读取记录</summary><div id="biliHistory"></div></details></section>';}
+  function biliPanelMarkup(){return '<section class="card" id="biliPanel"><div class="section-heading"><h2>B站账号与浏览</h2><span class="tag">当前 QQ 账号 · 当前角色</span></div><p class="muted">本地模型和 API 模型共用这份 B站登录、浏览记录与评论设置，无需启动本地网关。扫码登录后优先通过内置通道读取视频；浏览器备用通道使用同一登录。追踪页区分机器人记录和账号平台记录；评论先保存草稿，核对完整正文后再发布。</p><div class="btnrow"><button data-bili-action="login">扫码登录 / 换号</button><button data-bili-action="login-status">检查登录</button><button data-bili-action="status">刷新记录</button><button data-bili-action="logout">退出 B站账号</button></div><label class="check-field"><input id="biliPublishEnabled" type="checkbox">允许发布 B站评论</label><p class="muted">默认关闭，只浏览和保存草稿。开启后仍需核对正文并点击发布；开关按当前 QQ 账号和角色保存。</p><p id="biliStatus" class="muted" role="status">尚未读取状态</p><div id="biliQr"></div><label class="field">感兴趣的内容<input id="biliQuery" placeholder="留空刷推荐，也可输入搜索词"></label><div class="btnrow"><button data-bili-action="recommend">找推荐</button><button data-bili-action="search">搜索</button><button data-bili-action="browse">读两条新内容</button></div><div id="biliCandidates"></div><label class="field">视频 BV 号或链接<input id="biliVideo" placeholder="点击候选视频后自动填写"></label><div class="btnrow"><button data-bili-action="read">读取视频画面、字幕与评论</button></div><div id="biliMaterial"></div><label class="field">评论草稿<textarea id="biliDraft" rows="3" maxlength="1000" placeholder="按实际读到的内容写；保存草稿不会发布"></textarea></label><label class="field">回复目标（从已读评论选择）<input id="biliReplyId" placeholder="留空为新评论" readonly></label><p id="biliReplyTarget" class="muted"></p><button id="biliReplyClear" type="button">改为新评论</button><label class="field">评论配图（最多3张，保存草稿不上传）<input id="biliImages" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple></label><div id="biliImagePreview" class="btnrow"></div><button data-bili-action="draft">保存这条草稿</button><div id="biliDrafts"></div><details><summary>最近读取记录</summary><div id="biliHistory"></div></details></section>'+biliTrackingMarkup();}
   function biliPaintState(state){
     if(!$('biliPanel'))return;biliPanelState=state;
     if($('biliPublishEnabled'))$('biliPublishEnabled').checked=state.settings?.commentPublishEnabled===true;
@@ -857,6 +858,29 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
     if($('biliHistory'))$('biliHistory').innerHTML=(state.history||[]).map(function(item){return '<p><b>'+esc(item.title)+'</b><br><span class="muted">'+esc(item.coverage)+'</span> <button class="small" data-bili-read="'+esc(item.bvid)+'">再读这条</button></p>';}).join('')||'<p class="muted">还没有读取记录。</p>';
     if($('biliDrafts'))$('biliDrafts').innerHTML=(state.drafts||[]).map(function(draft){return '<article class="card"><b>'+esc(draft.title||draft.bvid)+'</b><p style="white-space:pre-wrap">'+esc(draft.text)+'</p>'+(draft.replyTo?'<blockquote>回复 '+esc(draft.replyTo.author)+'：'+esc(draft.replyTo.text)+'</blockquote>':'')+(draft.images?.length?'<p>配图 '+draft.images.length+' 张</p><div class="btnrow">'+draft.images.map(function(image,i){return '<button data-bili-preview="'+esc(draft.id)+'" data-image="'+esc(image.id)+'">查看配图 '+(i+1)+'</button>';}).join('')+'</div>':'')+'<p class="muted">'+esc((draft.accountMismatch?'属于其他 B站账号，请切回账号或重新保存草稿':({draft:'草稿，尚未发布',sending:'正在提交',sent:'已取得评论 ID：'+draft.rpid,unknown:'提交结果待核对，不会自动重试',failed:'提交失败：'+(draft.error||'')}[draft.status]))||draft.status)+'</p>'+(draft.status==='draft'&&!draft.accountMismatch&&state.settings?.commentPublishEnabled===true?'<button class="primary" data-bili-publish="'+esc(draft.id)+'">发布上面这条完整评论</button>':'')+'</article>';}).join('');
     biliBindRows();
+  }
+  var biliTrackRevision=0,biliTrackPage=1,biliTrackCursor=null,biliTrackHasMore=false;
+  async function biliLoadTracking(next){
+    var container=$('biliTrackRows');if(!container)return;
+    var revision=++biliTrackRevision,scope=biliScope(),source=$('biliTrackSource').value,kind=$('biliTrackKind').value;
+    var page=next?biliTrackPage+1:1,cursor=next?biliTrackCursor:null;
+    if(!next)container.innerHTML='';$('biliTrackStatus').textContent='正在读取记录…';$('biliTrackMore').disabled=true;
+    try{
+      var result=await api('POST','/im-bridge/features/bilibili',{action:'tracking',source:source,kind:kind,page:page,cursor:cursor||{},folderId:$('biliTrackFolder')?.value||''});
+      if(revision!==biliTrackRevision||scope!==biliScope()||container!==$('biliTrackRows'))return;
+      container.innerHTML=renderBiliTracking(result);biliTrackPage=page;biliTrackCursor=result.nextCursor;biliTrackHasMore=result.hasMore;
+      $('biliTrackStatus').textContent=result.coverage||'';$('biliTrackMore').hidden=!result.hasMore;
+      $('biliTrackFolders').innerHTML=result.folders?.length?'<label>收藏夹 <select id="biliTrackFolder">'+result.folders.map(function(f){return '<option value="'+esc(f.id)+'"'+(String(result.folderId)===f.id?' selected':'')+'>'+esc(f.title)+'（'+esc(f.count)+'）</option>';}).join('')+'</select></label>':'';
+      if($('biliTrackFolder'))$('biliTrackFolder').onchange=function(){void biliLoadTracking(false);};
+    }catch(error){if(revision===biliTrackRevision&&container===$('biliTrackRows'))$('biliTrackStatus').textContent='读取失败，未把失败当作空记录：'+error.message;}
+    finally{if(revision===biliTrackRevision&&$('biliTrackMore'))$('biliTrackMore').disabled=false;}
+  }
+  function biliBindTracking(){
+    if(!$('biliTracking'))return;
+    $('biliTrackRefresh').onclick=function(){void biliLoadTracking(false);};
+    $('biliTrackMore').onclick=function(){if(biliTrackHasMore)void biliLoadTracking(true);};
+    for(var id of ['biliTrackSource','biliTrackKind'])$(id).onchange=function(){$('biliTrackFolders').innerHTML='';void biliLoadTracking(false);};
+    void biliLoadTracking(false);
   }
   function biliSchedulePoll(){
     clearTimeout(biliPollTimer);
@@ -907,7 +931,7 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
       if(result.items&&!result.items.some(function(item){return item.video||item.error;})){
         $('biliCandidates').innerHTML='<p class="muted">'+esc(result.source==='popular-fallback'?'个性推荐暂不可用，显示公开热门':result.source==='popular'?'公开热门':'实际搜索或推荐结果')+'</p>'+result.items.map(function(item){return '<p><b>'+esc(item.title)+'</b> · '+esc(item.author)+' '+(item.read?'（已读过资料）':'')+' <button class="small" data-bili-read="'+esc(item.bvid)+'">读取内容</button></p>';}).join('');biliBindRows();
       }else if(result.video||result.items)biliPaintMaterial(result);
-      if(result.draft){var snapshot=await api('POST','/im-bridge/features/bilibili',{action:'status'});if($('biliPanel')&&scope===biliScope())biliPaintState(snapshot);}
+      if(result.draft||['read','frames','browse','like','favorite'].includes(action)){var snapshot=await api('POST','/im-bridge/features/bilibili',{action:'status'});if($('biliPanel')&&scope===biliScope()){biliPaintState(snapshot);void biliLoadTracking(false);}}
       if(action==='read'&&result.video?.bvid&&$('biliVideo'))$('biliVideo').value=result.video.bvid;
       if(action==='browse'&&result.items?.[0]?.bvid&&$('biliVideo'))$('biliVideo').value=result.items[0].bvid;
     }catch(error){if($('biliPanel')&&scope===biliScope()){if(/重新扫码|凭据|票据/.test(error.message))biliPaintQr({status:'failed',expiresAt:0});if($('biliStatus'))$('biliStatus').textContent='没有完成：'+error.message;if($('biliPublishEnabled'))$('biliPublishEnabled').checked=biliPanelState?.settings?.commentPublishEnabled===true;}}
@@ -926,7 +950,7 @@ import {deviceCapabilities, openPermissionControls} from './settings-contract.js
     if($('biliPublishEnabled'))$('biliPublishEnabled').onchange=function(){void biliRequest('set-publish-enabled',{enabled:this.checked});};
     document.querySelectorAll('[data-bili-action]').forEach(function(button){button.onclick=function(){void biliRequest(button.dataset.biliAction,button.dataset.biliAction==='login'?{force:true}:{});};});
     if(biliPanelState)biliPaintState(biliPanelState);if(biliQrState)biliPaintQr(biliQrState);if(biliLastMaterial)biliPaintMaterial(biliLastMaterial);
-    biliBindRows();if(!biliPanelBusy)void biliRequest('status');
+    biliBindRows();biliBindTracking();if(!biliPanelBusy)void biliRequest('status');
   }
 
   var localConfigDraft = null;

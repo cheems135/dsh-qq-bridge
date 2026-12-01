@@ -1,9 +1,10 @@
-export const BILIBILI_MEDIA_REVISION='20261106-continuous-bilibili-v1';
+export const BILIBILI_MEDIA_REVISION='20261201-bilibili-native-tracking';
 import {safeImageList,imageBytes} from './social-images.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {existsSync,mkdirSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {BILI_BROWSER_UA,resolveBiliQrCredential} from './bilibili-login.js';
+import {biliObservation,appendBiliActivity,robotBiliTracking,accountBiliTracking,BILI_TRACK_KINDS} from './bilibili-tracking.js';
 
 const API='https://api.bilibili.com',PASSPORT='https://passport.bilibili.com';
 const mixin=[46,47,18,2,53,8,23,32,15,50,10,31,58,3,45,35,27,43,5,49,33,9,42,19,29,28,14,39,12,38,41,13,37,48,7,16,24,55,40,61,26,17,0,1,60,51,30,4,22,25,54,21,56,59,6,63,57,62,11,36,20,34,44,52];
@@ -93,7 +94,7 @@ export function biliWbi(params,images,seconds){
 }
 const videoRow=row=>({bvid:String(row.bvid||''),title:text(row.title),author:text(row.owner?.name||row.author),duration:row.duration,picture:row.pic||row.cover||'',url:row.bvid?'https://www.bilibili.com/video/'+row.bvid:'',description:text(row.desc||row.description).slice(0,1200)});
 
-export function createBilibiliService({directory,fetchImpl=fetch,makeQr,now=Date.now,authorize=()=>true,loadImage,readVideo,watchVideo}={}){
+export function createBilibiliService({directory,fetchImpl=fetch,makeQr,now=Date.now,authorize=()=>true,loadImage,readVideo,watchVideo,syncBrowserLogin,onObserved,getLegacyActivity=()=>[]}={}){
   const slots=new Map();let closed=false;
   function check(context){if(closed||!authorize(context))throw Error('账号、人设或任务已变化，B站操作停止');context.signal?.throwIfAborted();}
   function slot(context){
@@ -104,6 +105,7 @@ export function createBilibiliService({directory,fetchImpl=fetch,makeQr,now=Date
     if(!slots.has(id)){
       const state=load(join(dir,'state.json'),{history:[],drafts:[]});
       for(const draft of state.drafts)if(draft.status==='sending'){draft.status='unknown';draft.error='上次提交被中断，结果待核对，不会自动重试';}
+      for(const row of [...(state.activity||[]),...Object.values(state.watchReports||{})])if(row.status==='sending'){row.status='unknown';row.error='上次提交被中断，结果待核对，不会自动重试';}
       slots.set(id,{id,dir,credential:load(join(dir,'credential.json'),{}),state,login:null,loginRevision:0,tail:Promise.resolve(),lastRequest:0,wbi:null});
     }
     return slots.get(id);
@@ -139,6 +141,13 @@ export function createBilibiliService({directory,fetchImpl=fetch,makeQr,now=Date
     const task=s.tail.then(request);s.tail=task.catch(()=>{});return task;
   }
   async function api(s,c,path,params,options){return network(s,c,API,path,params,options);}
+  async function trackedWrite(s,c,kind,video,on,path,params){
+    const credential=s.credential,uid=credential.DedeUserID||'';
+    if((s.state.activity||[]).some(r=>r.uid===uid&&r.kind===kind&&r.bvid===video.bvid&&r.on===on&&['sending','unknown'].includes(r.status)))throw Error('这次互动已有提交结果待核对，不重复执行');
+    const row=appendBiliActivity(s.state,{kind,uid,bvid:video.bvid,title:video.title,on,status:'sending'},now());save(s);
+    try{const result=await api(s,c,path,params,{post:true,credential});row.status='accepted';row.updatedAt=now();save(s);return result;}
+    catch(error){row.status=error.apiCode!==undefined?'failed':'unknown';row.error=String(error.message).slice(0,160);row.updatedAt=now();save(s);throw error;}
+  }
   function publicLogin(s){return s.login?{status:s.login.status,expiresAt:s.login.at+180000,...(s.login.at+180000>now()?{qrImage:s.login.qrImage}: {})}:null;}
   function state(s){return {ok:true,settings:{commentPublishEnabled:s.state.commentPublishEnabled===true},account:{loggedIn:!!s.credential.SESSDATA,uid:s.credential.DedeUserID||'',name:s.state.accountName||'',validatedAt:s.state.validatedAt||0},history:s.state.history.slice(-30).reverse(),drafts:s.state.drafts.slice(-30).reverse().map(d=>({...d,images:(d.images||[]).map(({file,...image})=>image),accountMismatch:!!d.authorUid&&d.authorUid!==s.credential.DedeUserID})),login:publicLogin(s)};}
   function commentSamples(context){
@@ -189,19 +198,7 @@ export function createBilibiliService({directory,fetchImpl=fetch,makeQr,now=Date
     let size=0;const segments=[];for(const row of all){if(size+row.text.length>14000||segments.length>=200)break;segments.push(row);size+=row.text.length;}
     return {video,page,language:selected.lan,segments,totalSegments:all.length,partial:segments.length<all.length,coverage:'实际字幕'+(segments.length<all.length?'片段':'文字')+'；未分析画面或音轨，不代表完整观看'};
   }
-  async function frames(s,c,bvid,page=1,video){
-    if(typeof watchVideo==='function'){
-      try{
-        const sample=await watchVideo({url:'https://www.bilibili.com/video/'+bvid+(page>1?'?p='+page:''),...c.videoOptions},c);check(c);
-        if(sample){
-          if(!sample.frames?.length&&!['paused','ended'].includes(sample.status))throw Error('指定浏览器没有取得实际视频画面');
-          return {...sample,bvid,page,video:{bvid,url:'https://www.bilibili.com/video/'+bvid},resourceAttempts:[]};
-        }
-      }catch(error){
-        check(c);
-        if(typeof readVideo!=='function'||!/未取得可播放的视频|没有取得实际视频画面|没有返回实际画面/.test(error.message))throw error;
-      }
-    }
+  async function builtinFrames(s,c,bvid,page=1,video){
     if(typeof readVideo!=='function')throw Error('视频抽帧服务尚未接入');
     video??=await info(s,c,bvid);
     const part=video.pages.find(p=>p.page===page);if(!part)throw Error('该视频没有这个分P');
@@ -216,11 +213,11 @@ export function createBilibiliService({directory,fetchImpl=fetch,makeQr,now=Date
     for(const url of candidates){
       check(c);
       try{
-        const sample=await readVideo({source:'bilibili',url:url.href,signal:c.signal,start:c.videoOptions?.start,window:c.videoOptions?.window,maxFrames:c.videoOptions?.maxFrames,restart:c.videoOptions?.restart,positionSource:c.videoOptions?.positionSource,audio:c.videoOptions?.audio===true,transcribe:c.videoOptions?.transcribe===true,mediaId:'bilibili:'+bvid+':'+part.cid,...(c.mobileVideo&&url!==candidates.at(-1)?{resourceTimeout:9000}:{})},c);
+        const sample=await readVideo({source:'bilibili',url:url.href,signal:c.signal,start:c.videoOptions?.start,window:c.videoOptions?.window,maxFrames:c.videoOptions?.maxFrames,restart:c.videoOptions?.restart,positionSource:c.videoOptions?.positionSource,audio:c.videoOptions?.audio!==false,transcribe:c.videoOptions?.transcribe===true,visualBackend:c.visualBackend,mediaId:'bilibili:'+s.credential.DedeUserID+':'+bvid+':'+part.cid,...(c.mobileVideo&&url!==candidates.at(-1)?{resourceTimeout:9000}:{})},c);
         check(c);
         if(!sample?.frames?.length&&!['paused','ended'].includes(sample?.status))throw Error('没有取得实际视频画面');
         attempts.push(mediaAttempt(url,{ok:true}));
-        return {ok:true,video,page,bvid,status:sample.status,sessionId:sample.sessionId,continuous:sample.continuous===true,cursor:sample.cursor,frameRate:sample.frameRate,observed:sample.coverage,duration:sample.duration,frames:sample.frames||[],audio:sample.audio||null,audioDecoded:sample.audioDecoded===true,audioIssue:sample.audioIssue||'',window:sample.window||null,resourceAttempts:attempts,coverage:(sample.continuous?'按播放时间连续读取，当前窗口 '+(sample.window?.start??0)+'–'+(sample.window?.end??0)+' 秒；':'实际抽样 ')+sample.frames.length+' 张视频画面，时间点 '+sample.frames.map(f=>f.at+'秒').join('、')+'；'+(sample.audioDecoded?'音轨覆盖以音轨结果为准':'尚未读取音轨')+'，不代表完整观看'};
+        return {ok:true,backend:'bilibili-api',video,page,bvid,status:sample.status,sessionId:sample.sessionId,continuous:sample.continuous===true,cursor:sample.cursor,frameRate:sample.frameRate,observed:sample.coverage,observationMode:sample.observationMode,duration:sample.duration,frames:sample.frames||[],audio:sample.audio||null,audioDecoded:sample.audioDecoded===true,audioIssue:sample.audioIssue||'',window:sample.window||null,resourceAttempts:attempts,coverage:(sample.continuous?'内置通道按播放时间读取；':'内置通道实际抽样 ')+sample.frames.length+' 张视频画面，时间点 '+sample.frames.map(f=>f.at+'秒').join('、')+'；'+(sample.audioDecoded?'音轨覆盖以音轨结果为准':'尚未读取音轨')};
       }catch(error){
         check(c);
         const status=Number(error?.httpStatus);
@@ -232,21 +229,74 @@ export function createBilibiliService({directory,fetchImpl=fetch,makeQr,now=Date
     }
     throw mediaFailure(lastError,attempts);
   }
+  async function frames(s,c,bvid,page=1,video){
+    const credential=s.credential;let sample,primaryError;
+    video??=await info(s,c,bvid);
+    if(typeof readVideo==='function')try{sample=await builtinFrames(s,c,bvid,page,video);}catch(error){
+      check(c);if(credential!==s.credential)throw Error('读取期间 B站账号已切换');
+      if(error.apiCode!==undefined||error.name==='AbortError'||error.code==='ABORT_ERR'||/已关闭|任务已变化/.test(error.message))throw error;
+      primaryError=error;
+    }
+    if(!sample&&typeof watchVideo==='function'){
+      if(credential.SESSDATA){
+        if(typeof syncBrowserLogin!=='function')throw primaryError||Error('内置读取不可用，浏览器尚未连接当前 B站登录');
+        await syncBrowserLogin(Object.entries(credential).filter(([name])=>['SESSDATA','bili_jct','DedeUserID','buvid3'].includes(name)).map(([name,value])=>({name,value:String(value),domain:'.bilibili.com',path:'/',secure:true,sameSite:'Lax'})),c);
+        check(c);if(credential!==s.credential)throw Error('读取期间 B站账号已切换');
+      }
+      sample=await watchVideo({url:'https://www.bilibili.com/video/'+bvid+(page>1?'?p='+page:''),...c.videoOptions},c);
+      if(sample)sample={...sample,video,bvid,page,backend:credential.SESSDATA?'authenticated-browser-fallback':'guest-browser-fallback',fallbackReason:primaryError?String(primaryError.message).slice(0,160):'内置解码器不可用',resourceAttempts:sample.resourceAttempts||[]};
+    }
+    if(!sample)throw primaryError||Error('视频读取服务不可用');
+    check(c);if(credential!==s.credential)throw Error('读取期间 B站账号已切换');
+    const observation=biliObservation(sample);Object.assign(sample,observation,{observed:{...(typeof sample.observed==='object'?sample.observed:{}),complete:false},observation});
+    if(sample.backend==='bilibili-api'&&observation.substantive){
+      sample.historySync=await reportObservedProgress(s,c,video,page,observation,credential);
+    }else sample.historySync={status:credential.SESSDATA?'browser':'guest'};
+    check(c);if(credential!==s.credential)throw Error('读取期间 B站账号已切换');
+    sample.readingId=saveReading(s,{...sample,url:'https://www.bilibili.com/video/'+bvid});
+    if(observation.substantive&&onObserved)await onObserved({...sample,url:'https://www.bilibili.com/video/'+bvid},c);
+    return sample;
+  }
+  function saveReading(s,material){
+    const id=material.readingId||randomUUID();
+    const row={id,uid:s.credential.DedeUserID||'',bvid:material.bvid,page:material.page,title:material.video?.title||material.bvid,url:material.url,at:now(),coverage:material.coverage,subtitleSegments:material.segments?.length||0,comments:material.comments?.length||0,backend:material.backend,substantive:material.substantive===true,complete:false,frameTimes:material.frameTimes||[],audioRanges:material.audioRanges||[],historySync:material.historySync};
+    s.state.history=s.state.history.filter(h=>h.id!==id).concat(row).slice(-1000);save(s);return id;
+  }
+  async function reportObservedProgress(s,c,video,page,observation,credential){
+    if(!credential.SESSDATA||!credential.bili_jct)return {status:'guest'};
+    const part=video.pages?.find(p=>p.page===page);if(!part?.cid||!video.aid)return {status:'failed',error:'缺少视频或分 P 标识'};
+    const end=Math.max(...observation.frameTimes,...observation.audioRanges.map(r=>r.end));
+    if(!Number.isFinite(end))return {status:'skipped'};
+    const progress=Math.floor(Math.min(end,Number(part.duration)||end)),key=String(credential.DedeUserID)+':'+video.bvid+':'+page;
+    s.state.watchReports||={};const previous=s.state.watchReports[key];
+    if(previous&&(previous.progress===progress&&previous.status!=='failed'||now()-previous.at<15000))return {...previous,throttled:true};
+    const record={at:now(),progress,status:'sending'};s.state.watchReports[key]=record;
+    const keys=Object.keys(s.state.watchReports);for(const old of keys.slice(0,Math.max(0,keys.length-200)))delete s.state.watchReports[old];save(s);
+    try{await api(s,c,'/x/v2/history/report',{aid:video.aid,cid:part.cid,progress,csrf:credential.bili_jct},{post:true,credential});record.status='accepted';}
+    catch(error){record.status=error.apiCode!==undefined?'failed':'unknown';record.error=String(error.message).slice(0,160);}
+    save(s);return {...record};
+  }
   async function read(s,c,bvid,page=1){
     const video=await info(s,c,bvid);
     const material={bvid,url:'https://www.bilibili.com/video/'+bvid,page,errors:[],video};
     try{const result=await subtitles(s,c,bvid,page,video);Object.assign(material,result);}catch(error){check(c);material.errors.push(error.message);material.segments=[];}
     try{material.comments=(await comments(s,c,bvid,1,video)).comments;}catch(error){check(c);material.errors.push(error.message);material.comments=[];}
     check(c);material.coverage=material.segments.length?'已取得实际字幕与可取得的评论；未分析画面、音轨或完整观看':material.comments.length?'仅视频信息与实际评论；没有取得视频内容':'仅视频信息；没有取得视频内容';
-    if(typeof readVideo==='function'||typeof watchVideo==='function')try{const visual=await frames(s,c,bvid,page,video);Object.assign(material,{frames:visual.frames,duration:visual.duration,audio:visual.audio,audioDecoded:visual.audioDecoded,window:visual.window,status:visual.status,sessionId:visual.sessionId,continuous:visual.continuous,cursor:visual.cursor,observed:visual.observed,resourceAttempts:visual.resourceAttempts,backend:visual.backend,browserExecutable:visual.browserExecutable});material.coverage=visual.coverage+(material.segments.length?'；另有实际字幕':'');}catch(error){check(c);if(Array.isArray(error.resourceAttempts))material.resourceAttempts=error.resourceAttempts.map(item=>({...item}));material.errors.push('画面未取得：'+String(error.message).slice(0,180));}
+    if(typeof readVideo==='function'||typeof watchVideo==='function')try{const visual=await frames(s,c,bvid,page,video);Object.assign(material,{readingId:visual.readingId,frames:visual.frames,duration:visual.duration,audio:visual.audio,audioDecoded:visual.audioDecoded,window:visual.window,status:visual.status,sessionId:visual.sessionId,continuous:visual.continuous,cursor:visual.cursor,observed:visual.observed,observation:visual.observation,substantive:visual.substantive,complete:false,frameTimes:visual.frameTimes,audioRanges:visual.audioRanges,historySync:visual.historySync,resourceAttempts:visual.resourceAttempts,backend:visual.backend,browserExecutable:visual.browserExecutable,fallbackReason:visual.fallbackReason});material.coverage=visual.coverage+(material.segments.length?'；另有实际字幕，字幕不等于听过声音':'');}catch(error){check(c);if(Array.isArray(error.resourceAttempts))material.resourceAttempts=error.resourceAttempts.map(item=>({...item}));material.errors.push('画面未取得：'+String(error.message).slice(0,180));}
     if(material.continuous&&material.window){material.subtitleTotal=material.segments.length;material.segments=material.segments.filter(r=>r.start<=material.window.end&&r.end>=material.window.start);material.partial=true;}
-    const prior=s.state.history.find(h=>h.bvid===bvid&&h.page===page);
-    const row={id:prior?.id||randomUUID(),bvid,page,title:material.video?.title||bvid,url:material.url,at:now(),coverage:material.coverage,subtitleSegments:material.segments.length,comments:material.comments.length};
-    s.state.history=s.state.history.filter(h=>h.id!==row.id).concat(row).slice(-100);save(s);return {ok:true,...material};
+    saveReading(s,material);return {ok:true,...material};
   }
   async function runAct(args,context){
     const s=slot(context),action=String(args.action||'status'),page=bound(args.page,1,100,1);
     if(action==='status')return state(s);
+    if(action==='tracking'){
+      const kind=BILI_TRACK_KINDS.includes(args.kind)?args.kind:'watch',source=args.source==='account'?'account':'robot';
+      if(source==='robot'||kind==='comment'){const result=robotBiliTracking(s.state,{kind,uid:s.credential.DedeUserID||'',page,legacy:getLegacyActivity(context)});if(source==='account'&&kind==='comment')result.coverage='平台未提供全站本人评论列表；此处显示机器人实际发表回执，不代表账号全部评论。';return result;}
+      if(!s.credential.SESSDATA||!s.credential.DedeUserID)throw Error('读取账号平台记录需要先登录 B站');
+      const credential=s.credential;
+      const result=await accountBiliTracking({api:(path,params)=>api(s,context,path,params,{credential}),uid:credential.DedeUserID,kind,page,folderId:args.folderId,cursor:args.cursor||{}});
+      check(context);if(credential!==s.credential)throw Error('核对记录期间 B站账号已切换');return result;
+    }
     if(action==='preview-image'){const draft=s.state.drafts.find(d=>d.id===args.draftId),image=draft?.images?.find(i=>i.id===args.imageId);if(!image)throw Error('找不到这条草稿的配图');const bytes=readFileSync(join(s.dir,'draft-images',image.file)),actual=imageBytes(bytes);if(actual.hash!==image.hash)throw Error('配图已改变，请重新保存草稿');return {ok:true,image:'data:'+actual.mime+';base64,'+bytes.toString('base64')};}
     if(action==='set-publish-enabled'){
       if(typeof args.enabled!=='boolean')throw Error('评论发布开关必须是布尔值');
@@ -317,7 +367,7 @@ export function createBilibiliService({directory,fetchImpl=fetch,makeQr,now=Date
     if(action==='browse'){
       const list=await act({action:args.query?'search':'recommend',query:args.query,page},context),limit=bound(args.limit,1,3,2),fresh=list.items.filter(item=>!item.read),chosen=(fresh.length?fresh:list.items).slice(0,limit),items=[];
       for(const item of chosen){try{items.push(await read(s,context,item.bvid));}catch(error){check(context);items.push({bvid:item.bvid,title:item.title,ok:false,error:error.message});}}
-      return {ok:items.some(item=>item.ok),source:list.source,items:items.map(({frames,...item})=>({...item,frameTimes:(frames||[]).map(f=>f.at)})),frames:items.flatMap(item=>(item.frames||[]).map(frame=>({...frame,bvid:item.bvid}))).slice(0,8),coverage:'按顺序读取了所选视频的实际可用资料；未发布评论'};
+      return {ok:items.some(item=>item.ok),substantive:items.some(item=>item.substantive===true),complete:false,source:list.source,items:items.map(({frames,...item})=>({...item,frameTimes:(frames||[]).map(f=>f.at)})),frames:items.flatMap(item=>(item.frames||[]).map(frame=>({...frame,bvid:item.bvid}))).slice(0,8),coverage:'按顺序读取所选视频的实际片段；未观察的区间仍未知，不代表完整观看；未发布评论'};
     }
     if(action==='draft'){
       const bvid=biliVideoId(args.bvid),message=text(args.text);if(!message||message.length>1000)throw Error('评论正文需要 1～1000 字');
@@ -370,7 +420,7 @@ export function createBilibiliService({directory,fetchImpl=fetch,makeQr,now=Date
       const video=await info(s,context,bvid);check(context);const on=args.on!==false;
       if(action==='like'){
         const gate=mediaActionGate(s,'like',bvid,on);if(gate==='already')return {ok:true,already:true,action:'like',bvid,on:true,coverage:'这条视频今天已经点过赞，本轮不重复'};
-        await api(s,context,'/x/web-interface/archive/like',{bvid,like:on?1:0,csrf:s.credential.bili_jct},{post:true});markMediaAction(s,'like',bvid,on);
+        await trackedWrite(s,context,'like',video,on,'/x/web-interface/archive/like',{bvid,like:on?1:0,csrf:s.credential.bili_jct});markMediaAction(s,'like',bvid,on);
         return {ok:true,action:'like',bvid,on,coverage:on?'B站已接受点赞；未读回公开页面':'B站已接受取消点赞；未读回公开页面'};
       }
       if(action==='favorite'){
@@ -382,7 +432,7 @@ export function createBilibiliService({directory,fetchImpl=fetch,makeQr,now=Date
           s.state.favoriteFolderId=folderId;save(s);
         }
         const gate=mediaActionGate(s,'favorite',bvid,on);if(gate==='already')return {ok:true,already:true,action:'favorite',bvid,folderId,on:true,coverage:'这条视频今天已经收藏过，本轮不重复'};
-        await api(s,context,'/x/v3/fav/resource/deal',{rid:video.aid,type:2,csrf:s.credential.bili_jct,[on?'add_media_ids':'del_media_ids']:folderId},{post:true});markMediaAction(s,'favorite',bvid,on);
+        await trackedWrite(s,context,'favorite',video,on,'/x/v3/fav/resource/deal',{rid:video.aid,type:2,csrf:s.credential.bili_jct,[on?'add_media_ids':'del_media_ids']:folderId});markMediaAction(s,'favorite',bvid,on);
         return {ok:true,action:'favorite',bvid,folderId,on,coverage:on?'B站已接受收藏；未读回收藏夹页面':'B站已接受取消收藏；未读回收藏夹页面'};
       }
       const mid=String(video.mid||'');if(!mid)throw Error('没有取得 UP 主的真实 mid，先不关注');
@@ -402,4 +452,4 @@ export function createBilibiliService({directory,fetchImpl=fetch,makeQr,now=Date
   return {act,commentSamples,close(){closed=true;slots.clear();}};
 }
 
-export const BILIBILI_TOOL_PARAMETERS={type:'object',properties:{action:{type:'string',enum:['status','login','login-status','popular','recommend','search','video','comments','subtitles','frames','read','browse','draft','like','favorite','follow']},query:{type:'string',maxLength:120},bvid:{type:'string',maxLength:200},page:{type:'integer',minimum:1,maximum:100},limit:{type:'integer',minimum:1,maximum:3},text:{type:'string',maxLength:1000},root:{type:'string',maxLength:30},parent:{type:'string',maxLength:30},replyId:{type:'string',maxLength:30},images:{type:'array',maxItems:3,items:{type:'string',description:'当前角色已生成图片的路径'}},on:{type:'boolean',description:'默认 true；false 仅用于明确取消点赞/收藏/关注'},folderId:{type:'string',maxLength:30,description:'可选 B站收藏夹 id；不填用账号第一个收藏夹'}},required:['action'],additionalProperties:false};
+export const BILIBILI_TOOL_PARAMETERS={type:'object',properties:{action:{type:'string',enum:['status','login','login-status','popular','recommend','search','video','comments','subtitles','frames','read','browse','draft','like','favorite','follow','tracking']},kind:{type:'string',enum:['watch','comment','like','favorite','coin']},source:{type:'string',enum:['robot','account']},cursor:{type:'object',properties:{max:{type:'integer'},view_at:{type:'integer'},business:{type:'string'}},additionalProperties:false},query:{type:'string',maxLength:120},bvid:{type:'string',maxLength:200},page:{type:'integer',minimum:1,maximum:100},limit:{type:'integer',minimum:1,maximum:3},text:{type:'string',maxLength:1000},root:{type:'string',maxLength:30},parent:{type:'string',maxLength:30},replyId:{type:'string',maxLength:30},images:{type:'array',maxItems:3,items:{type:'string',description:'当前角色已生成图片的路径'}},on:{type:'boolean',description:'默认 true；false 仅用于明确取消点赞/收藏/关注'},folderId:{type:'string',maxLength:30,description:'可选 B站收藏夹 id；不填用账号第一个收藏夹'}},required:['action'],additionalProperties:false};

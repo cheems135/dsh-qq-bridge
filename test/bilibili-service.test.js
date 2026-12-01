@@ -12,6 +12,7 @@ function fixture(media={}){
   const image='https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png',sub='https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png';
   const fetchImpl=async(url,options={})=>{
     const u=new URL(url);calls.push({url:u,options});
+    if(options.method==='POST'&&writeMode==='unknown')throw Object.assign(Error('socket reset after write'),{code:'ECONNRESET'});
     if(u.hostname==='passport.biligame.com')return new Response(null,{status:302,headers:{location:'https://www.bilibili.com/','set-cookie':'SESSDATA=PRIVATE_SESSION; Path=/; Secure, bili_jct=PRIVATE_CSRF; Path=/; Secure, DedeUserID=42; Path=/; Secure'}});
     if(u.pathname.endsWith('/view')&&beforeView)await beforeView();
     if(u.pathname.endsWith('/nav')&&beforeNav)await beforeNav();
@@ -62,10 +63,10 @@ test('expression learning reads cached public comments with their parent and wit
   }finally{f.close();}
 });
 
-test('Bilibili panel falls back to the signed media endpoint when the configured player fails to load',async()=>{
+test('Bilibili uses the built-in signed media endpoint before the configured browser',async()=>{
   let frames=0;
   const f=fixture({
-    watchVideo:async()=>{throw Error('指定浏览器已打开，但未取得可播放的视频');},
+    watchVideo:async()=>{assert.fail('native success must not open a browser');},
     readVideo:async data=>{assert.equal(data.source,'bilibili');assert.equal(data.start,2);frames++;return {status:'streaming',frames:[{at:2}],duration:5};},
   });
   try{
@@ -74,6 +75,58 @@ test('Bilibili panel falls back to the signed media endpoint when the configured
     assert.equal(result.resourceAttempts[0].ok,true);
     assert.equal(frames,1);
   }finally{f.close();}
+});
+
+test('authenticated native reading persists actual coverage and only reports observed progress',async()=>{
+  const f=fixture({readVideo:async()=>({frames:[{at:2}],duration:5,continuous:true,audioDecoded:true,audio:{start:0,end:3}}),watchVideo:async()=>assert.fail('browser should not start')});
+  try{
+    await login(f);const r=await f.service.act({action:'read',bvid:BV},context);
+    assert.equal(r.substantive,true);assert.equal(r.complete,false);assert.equal(r.backend,'bilibili-api');assert.deepEqual(r.frameTimes,[2]);
+    const post=f.calls.find(c=>c.url.pathname==='/x/v2/history/report');assert(post);const body=new URLSearchParams(post.options.body);
+    assert.equal(body.get('progress'),'3');assert.equal(body.get('cid'),'99');assert.match(post.options.headers.cookie,/PRIVATE_SESSION/);
+    const history=await f.service.act({action:'tracking',kind:'watch'},context);assert.equal(history.items.length,1);assert.equal(history.items[0].historySync.status,'accepted');
+    assert.doesNotMatch(JSON.stringify(r),/PRIVATE_SESSION|PRIVATE_CSRF/);
+    await f.service.act({action:'frames',bvid:BV},context);assert.equal((await f.service.act({action:'tracking',kind:'watch'},context)).items.length,2);
+    assert.equal(f.calls.filter(c=>c.url.pathname==='/x/v2/history/report').length,1);
+    f.restart();assert.equal((await f.service.act({action:'tracking',kind:'watch'},context)).items.length,2);
+  }finally{f.close();}
+});
+
+test('browser fallback receives the same login before playback and preserves substantive evidence',async()=>{
+  const order=[];const f=fixture({readVideo:async()=>{order.push('native');throw Object.assign(Error('no decoder'),{code:'VIDEO_RUNTIME'});},syncBrowserLogin:async cookies=>{assert(cookies.some(c=>c.name==='SESSDATA'&&c.value==='PRIVATE_SESSION'));order.push('cookies');},watchVideo:async()=>{order.push('browser');return {frames:[{at:2}],coverage:'actual frame',substantive:true,observed:{complete:true}};}});
+  try{await login(f);const r=await f.service.act({action:'read',bvid:BV},context);assert.deepEqual(order,['native','cookies','browser']);assert.equal(r.substantive,true);assert.equal(r.observed.complete,false);assert.equal(r.historySync.status,'browser');assert.equal(r.backend,'authenticated-browser-fallback');assert(!f.calls.some(c=>c.url.pathname==='/x/v2/history/report'));}finally{f.close();}
+});
+
+test('disabled reading and a changed login cannot start a guest fallback or report history',async()=>{
+  for(const mode of ['disabled','switch']){
+    const f=fixture({readVideo:async()=>{if(mode==='disabled')throw Error('视频识别已关闭');await f.service.act({action:'logout'},context);return {frames:[{at:2}]};},watchVideo:async()=>assert.fail('no fallback allowed')});
+    try{await login(f);await assert.rejects(f.service.act({action:'frames',bvid:BV},context),mode==='disabled'?/已关闭/:/已切换/);assert(!f.calls.some(c=>c.url.pathname==='/x/v2/history/report'));}finally{f.close();}
+  }
+});
+
+test('metadata and subtitles alone are not substantial video evidence or history playback',async()=>{
+  const f=fixture({readVideo:async()=>({status:'ended',frames:[],duration:5})});
+  try{await login(f);const r=await f.service.act({action:'read',bvid:BV},context);assert.equal(r.substantive,false);assert(r.segments.length>0);assert(!f.calls.some(c=>c.url.pathname==='/x/v2/history/report'));}finally{f.close();}
+});
+
+test('actual Bilibili observations cross tool delivery and satisfy a browsing daily task',async()=>{
+  const {createAgentCapabilities}=await import('../agent-capabilities.js');const {createLifeExecution}=await import('../life-execution.js');
+  const f=fixture({readVideo:async()=>({frames:[{at:2}],duration:5})}),definitions=new Map();
+  const meta={accountId:context.accountId,personaId:context.personaId},state={jobs:[{id:'job',meta,status:'running',kind:'browse',evidence:[],scene:{activity:'找一个有趣片段'}}]};
+  const life=createLifeExecution({storage:{read:()=>state,write:()=>{}},allowed:()=>true});
+  life.job('job',meta).status='running';
+  const c=createAgentCapabilities({ctx:{get:n=>n==='tools'?{register:d=>{definitions.set(d.name,d);return()=>{};}}:null},getConfig:()=>({enabled:true}),getContext:()=>({...context,meta:{lifeJobId:'job'}}),authorize:()=>true,browser:{status:()=>({}),close:()=>{}},desktop:{status:()=>({})},audio:{status:()=>({})},getPhone:()=>({status:async()=>({})}),services:{bilibili:(args,ctx)=>f.service.act(args,ctx)},onActivity:e=>life.record('job',meta,{ok:e.ok,...e.evidence})});
+  try{assert.throws(()=>life.finish('job',meta),/真实作品/);c.start();await definitions.get('bridge_bilibili').execute({action:'read',bvid:BV},{name:'bridge_bilibili'});assert.equal(life.finish('job',meta,{note:'看到真实片段，已找到有趣内容'}).status,'completed');}finally{c.close();await life.close();f.close();}
+});
+
+test('uncertain like receipts survive restart and cannot silently repeat the same write',async()=>{
+ const f=fixture();
+ try{await login(f);await f.service.act({action:'read',bvid:BV},context);f.setWriteMode('unknown');
+  await assert.rejects(f.service.act({action:'like',bvid:BV},context),/socket reset/);f.restart();
+  const rows=await f.service.act({action:'tracking',kind:'like'},context);assert.equal(rows.items[0].status,'unknown');
+  await assert.rejects(f.service.act({action:'like',bvid:BV},context),/结果待核对/);
+  assert.equal(f.calls.filter(c=>c.options.method==='POST').length,1);
+ }finally{f.close();}
 });
 
 test('QR login validates fresh credentials, scopes accounts and never returns secrets',async()=>{

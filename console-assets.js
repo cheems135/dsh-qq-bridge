@@ -16,6 +16,7 @@ export const CONSOLE_ASSETS = Object.freeze([
   { name: 'companion-float.js', source: './ui/companion-float.js' },
   { name: 'companion-mobile-float.js', source: './ui/companion-mobile-float.js' },
   { name: 'console-controller.js', source: './ui/console-controller.js' },
+  { name: 'bilibili-tracking.js', source: './ui/bilibili-tracking.js' },
   { name: 'runninghub-audio-ui.js', source: './ui/runninghub-audio-ui.js' },
   { name: 'guild.js', source: './ui/guild.js' },
   { name: 'form-state.js', source: './ui/form-state.js' },
