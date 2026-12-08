@@ -49,7 +49,40 @@ test('actual gateway streams a completed line as soon as its newline arrives',{t
  });
 });
 
-test('the local quality gateway keeps actual speaker words when its reading invents a commitment',async()=>{
+test('ordinary private dialogue reaches the model once per turn with the persona and both speakers’ own words',async()=>{
+ const card='我比起整套茶具更喜欢一只奇怪的杯子。';
+ const turns=[
+  ['我买了个巨丑的马克杯。','好，我已经偏心它了。'],
+  ['你都没见过它。','我承认我投的是同情票。'],
+  ['好吧','[skip]'],
+ ];
+ for(const config of [{dialoguePriority:'quality'},{dialoguePriority:'speed'},{dialoguePriority:'quality',fastDialogue:false}]){
+  const dialogue=[];
+  let replies=0;
+  await fixture({config,model:async options=>{
+   assert.equal(options.purpose,undefined);
+   assert.ok(options.messages.some(row=>row.role==='system'&&row.content===card));
+   assert.deepEqual(options.messages.filter(row=>row.role==='user'||row.role==='assistant')
+    .map(({role,content})=>({role,content})),dialogue);
+   assert.doesNotMatch([options.protocol,...options.messages.filter(row=>row.role==='system').map(row=>row.content)].join('\n'),/先结合最近几轮确认|通常自然说一到三句|本机对指代或口误的推测|对方已经答应或追问后，应推进回答/);
+   return turns[replies++][1];
+  }},async base=>{
+   for(const [request,answer] of turns){
+    dialogue.push({role:'user',content:request});
+    const response=await requestLocalJson(base+'/v1/local/turn',{method:'POST',body:{
+     messages:[{role:'system',_localContextKind:'persona',content:card},...dialogue],
+     turnContext:{recordScope:{chat:'private:cup'}},
+    }});
+    assert.equal(response.ok,true,JSON.stringify(response.body));
+    assert.equal(response.body.text,answer);
+    dialogue.push({role:'assistant',content:response.body.text});
+   }
+   assert.equal(replies,turns.length);
+  });
+ }
+});
+
+test('the group quality gateway keeps actual speaker words when its reading invents a commitment',async()=>{
  const request='我还在想怎么跟她说，给我一句就好。';
  const inference='我答应她明天补齐。';
  const history=[{role:'user',content:'我把她的书单写错了。'},{role:'assistant',content:'是人名还是书名？'},{role:'user',content:request}];
@@ -62,7 +95,7 @@ test('the local quality gateway keeps actual speaker words when its reading inve
   assert.ok(options.messages.filter(row=>row.role==='system').every(row=>!row.content.includes(inference)));
   return '我把你的书单写错了。';
  }},async base=>{
-   const response=await requestLocalJson(base+'/v1/local/turn',{method:'POST',body:{messages:history}});
+   const response=await requestLocalJson(base+'/v1/local/turn',{method:'POST',body:{messages:history,turnContext:{recordScope:{chat:'group:reading'}}}});
    assert.equal(response.ok,true);assert.equal(interpretations,1);assert.equal(answers,1);
  });
 });

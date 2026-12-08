@@ -1,0 +1,115 @@
+/* Aesthetic pass for the console shell.
+   Loaded after every other stylesheet, so equal-specificity rules here win.
+   Scope: tokens, typography, chrome, surfaces and controls. No structure or
+   class-name changes, and the bottom dock variables stay untouched. */
+
+/* 1. Tokens ------------------------------------------------------------- */
+html:root {
+  --radius: 16px;
+  --radius-sm: 10px;
+  --polish-measure: 74ch;
+  --polish-shadow: 0 1px 2px rgb(28 24 48 / 4%), 0 12px 30px -22px rgb(28 24 48 / 22%);
+  --polish-shadow-soft: 0 1px 2px rgb(28 24 48 / 4%);
+  --polish-hover: var(--panel-2);
+}
+html:root[data-theme="dark"] {
+  --polish-shadow: 0 14px 32px -24px rgb(0 0 0 / 75%);
+  --polish-shadow-soft: none;
+}
+
+/* 2. Typography --------------------------------------------------------- */
+/* CJK headings do not benefit from negative tracking; keep it at zero and
+   reserve tight tracking for Latin numerals only. */
+html[data-device-ui] body { font-size: 15px; line-height: 1.7; }
+html[data-device-ui] .pagehead { margin: 0 0 20px; }
+html[data-device-ui] .pagehead h1 { font-size: 26px; line-height: 1.35; letter-spacing: 0; font-weight: 700; }
+html[data-device-ui] .pagehead p { font-size: 14px; line-height: 1.75; max-width: 68ch; }
+html[data-device-ui] .card h2 { font-size: 17px; line-height: 1.5; letter-spacing: 0; font-weight: 680; margin: 0 0 14px; }
+html[data-device-ui] .card h3 { font-size: 15px; line-height: 1.5; letter-spacing: 0; font-weight: 650; }
+html[data-device-ui] .card p { max-width: var(--polish-measure); }
+html[data-device-ui] .muted { max-width: var(--polish-measure); }
+.home-heading h1 { font-size: 26px; line-height: 1.35; letter-spacing: 0; font-weight: 700; }
+.home-build { font-size: 11.5px; color: var(--ink3); }
+@media (min-width: 901px) {
+  html[data-device-ui="desktop"] .pagehead h1 { font-size: 28px; }
+  .home-heading h1 { font-size: 28px; }
+}
+
+/* 3. Surfaces ----------------------------------------------------------- */
+html[data-device-ui] .card {
+  padding: 22px 24px;
+  border-color: var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--polish-shadow);
+}
+html[data-device-ui] .card .card { padding: 16px 18px; border-radius: 12px; box-shadow: none; }
+html[data-device-ui] .card .row + .row { border-top: 1px solid var(--line); }
+@media (max-width: 600px) {
+  html[data-device-ui] .card { padding: 18px 16px; }
+  html[data-device-ui] .card .card { padding: 14px; }
+}
+
+/* 4. Controls ----------------------------------------------------------- */
+html[data-device-ui] button { min-height: 40px; border-radius: 10px; font-weight: 550; }
+html[data-device-ui] button.primary { font-weight: 650; box-shadow: 0 1px 2px rgb(28 24 48 / 14%); }
+html[data-device-ui] :is(input:not([type="checkbox"]):not([type="radio"]), select) { border-radius: 10px; }
+html[data-device-ui] :is(button, a, summary, input, select, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html[data-device-ui] button:not(.primary):not(.danger):hover:not(:disabled) { background: var(--polish-hover); }
+
+/* 5. Top chrome --------------------------------------------------------- */
+html[data-device-ui] #deviceUiBar { font-size: 13px; color: var(--ink2); }
+html[data-device-ui] #deviceUiBar .device-ui-title b { font-size: 14px; font-weight: 650; color: var(--ink); }
+html[data-device-ui] #workspaceToolbar { min-height: 56px; }
+html[data-device-ui] #workspaceToolbar :is(#openNavigator, #themeToggle, #refresh, #bridgeIssueButton) {
+  min-height: 36px; padding: 5px 11px; border: 1px solid var(--line); border-radius: 9px;
+  background: var(--panel); color: var(--ink2); font-size: 13px;
+}
+html[data-device-ui] #workspaceToolbar :is(#openNavigator, #themeToggle, #refresh):hover { border-color: var(--line2); color: var(--ink); background: var(--polish-hover); }
+/* An unread count is a quiet dot, not a red frame around the whole button. */
+html[data-device-ui] #bridgeIssueButton { display: inline-flex; align-items: center; gap: 6px; }
+html[data-device-ui] #bridgeIssueButton[data-alert="true"] { border-color: var(--line2); background: var(--panel); color: var(--ink); }
+html[data-device-ui] #bridgeIssueButton[data-alert="true"]::before {
+  content: ""; width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--danger);
+}
+
+/* 6. Sidebar ------------------------------------------------------------ */
+html[data-device-ui] #workspaceSidebar { padding: 22px 12px 12px; }
+html[data-device-ui] #workspaceNav .nav-home a,
+html[data-device-ui] #workspaceNav [data-section-toggle] { min-height: 40px; border-radius: 9px; font-weight: 560; }
+html[data-device-ui] #workspaceNav .nav-pages { margin: 3px 0 6px 14px; padding-left: 10px; }
+html[data-device-ui] #workspaceNav .nav-pages a { padding: 7px 10px; border-radius: 8px; }
+html[data-device-ui] #workspaceNav .nav-pages a:hover { background: var(--nav-hover); color: var(--ink); }
+html[data-device-ui] #workspaceNav :is(.nav-home a, .nav-pages a)[aria-current="page"],
+html[data-device-ui] #workspaceNav :is(.nav-home a, .nav-pages a)[aria-current="page"]:hover {
+  background: var(--accent-weak); color: var(--accent-ink); font-weight: 680;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* 7. Home workbench ----------------------------------------------------- */
+.home-panel, .home-pending { border-radius: 18px; box-shadow: var(--polish-shadow); }
+.home-quick-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-top: 14px; }
+html[data-device-ui] .home-workbench .home-quick-grid button {
+  min-height: 68px; border-radius: 14px; box-shadow: var(--polish-shadow-soft);
+  transition: border-color .15s, background-color .15s, box-shadow .15s;
+}
+html[data-device-ui] .home-workbench .home-quick-grid button:hover {
+  border-color: var(--accent); background: var(--polish-hover); box-shadow: var(--polish-shadow);
+}
+.home-pending-count strong { font-size: clamp(30px, 3vw, 42px); letter-spacing: -.02em; }
+.home-amount { font-size: clamp(24px, 2.2vw, 32px); letter-spacing: -.02em; }
+.home-pending h2, .home-quick h2, .home-section-head h2, .home-section-head h3 { letter-spacing: 0; }
+/* The profile card keeps its paper look in dark mode, but a dimmer sheet
+   stops it from glowing against the dark page. */
+html[data-theme="dark"] .home-workbench .home-signal {
+  --profile-fade: linear-gradient(90deg, #e7eaf0 0%, rgb(231 234 240 / 96%) 26%, rgb(231 234 240 / 86%) 53%, rgb(231 234 240 / 62%) 65%, rgb(231 234 240 / 12%) 84%, transparent 100%);
+  background: color-mix(in srgb, var(--action-fill) 12%, #e2e5ec);
+  border-color: #3b3a45;
+}
+
+/* 8. Message transcript ------------------------------------------------- */
+html[data-device-ui] .message-console .msg { padding: 10px 14px 11px; box-shadow: var(--polish-shadow-soft); }
+html[data-device-ui] .message-console .msg.out { box-shadow: none; }
+.message-console .msg .meta { font-size: 11.5px; letter-spacing: .01em; }
+
+/* 9. Overlays ----------------------------------------------------------- */
+#appearanceDialog, #workspaceNavigator { border-radius: 18px; box-shadow: 0 26px 80px -28px rgb(10 8 24 / 50%); }

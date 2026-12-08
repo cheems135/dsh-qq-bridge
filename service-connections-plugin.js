@@ -3,7 +3,7 @@ import {readFileSync,statSync} from 'node:fs';
 import {join} from 'node:path';
 import {createServiceConnections,detectConnection,cleanConnectionError,connectionUrl} from './service-connections.js';
 import {createConnectionAdapter,providerForConnection} from './service-adapters.js';
-export function installServiceConnections({ctx,dataDir,writeAtomic,onApply=()=>{},getLegacyMode=()=>false,getLegacySpeech=()=>'local',isProfileInUse=()=>false,getEffectiveSources=()=>null,fetchImpl=fetch,apiOnly=false}){
+export function installServiceConnections({ctx,bridgeWeb=ctx.get('webServer'),dataDir,writeAtomic,onApply=()=>{},getLegacyMode=()=>false,getLegacySpeech=()=>'local',isProfileInUse=()=>false,getEffectiveSources=()=>null,fetchImpl=fetch,apiOnly=false}){
   let handle;const file=join(dataDir,'service-connections.json');
   function register(state){
     const llm=ctx.get('llm'),providers=state.profiles.filter(p=>['openai','anthropic','responses'].includes(p.type)&&p.chatModel).map(p=>providerForConnection(p.id));
@@ -13,7 +13,7 @@ export function installServiceConnections({ctx,dataDir,writeAtomic,onApply=()=>{
   const connections=createServiceConnections({apiOnly,getLegacyMode,getLegacySpeech,isProfileInUse,storage:{read(){try{if(statSync(file).size>4*1024*1024)throw Error('连接配置过大');return JSON.parse(readFileSync(file,'utf8'));}catch(error){if(error.code==='ENOENT')return null;throw error;}},write:data=>writeAtomic(file,data)},onChange:(state,flags)=>{register(state);onApply(state,flags);}});
   register(connections.raw());
   writeAtomic(file,connections.raw());onApply(connections.raw(),{startup:true});
-  const web=ctx.get('webServer');if(web)ctx.effect(()=>web.register({kind:'exact',path:'/im-bridge/service-connections',handler(req,res){
+  const web=bridgeWeb;if(web)ctx.effect(()=>web.register({kind:'exact',path:'/im-bridge/service-connections',handler(req,res){
     const send=(status,data)=>{if(!res.writableEnded){res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});res.end(JSON.stringify(data));}};
     try{if(req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host||req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'拒绝跨站修改连接'});}catch{return send(403,{error:'连接来源无效'});}
     if(req.method==='GET'){try{return send(200,{...connections.snapshot(),effectiveSources:getEffectiveSources(),adapterSupported:!!ctx.get('llm')?.registerAdapter});}catch{return send(500,{error:'连接配置无法读取'});}}

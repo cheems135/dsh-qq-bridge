@@ -9,9 +9,9 @@ const rules = [
   ['realistic', /写实|真实风格|摄影|实拍|真人|生活照|真实照片|photograph|photoreal|realistic/i],
   ['illustration', /手绘|插画|illustration|漫画|comic/i],
 ];
-export function visualStyles(value='') {
+export function visualStyles(value='',{includeNegated=false}={}) {
   const text=String(value);
-  return rules.filter(([,re])=>[...text.matchAll(new RegExp(re.source,'gi'))].some(m=>!/(?:不要|避免|禁止|不是|不用|非)[^，,。；;!?！？\n]{0,6}$/.test(text.slice(Math.max(0,m.index-12),m.index)))).map(([tag])=>tag);
+  return rules.filter(([,re])=>[...text.matchAll(new RegExp(re.source,'gi'))].some(m=>includeNegated||!/(?:不要|避免|禁止|不是|不用|非)[^，,。；;!?！？\n]{0,6}$/.test(text.slice(Math.max(0,m.index-12),m.index)))).map(([tag])=>tag);
 }
 /** Recognize a third-person caption of the current character without treating every girl as her. */
 export function matchesPersonaSubject(request,{name='',appearance=''}={}) {

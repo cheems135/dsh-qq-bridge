@@ -1,4 +1,5 @@
 import {fileURLToPath} from 'node:url';
+import {dialogueHistoryRows,outgoingDeliveryTime} from './qq-history-context.js';
 
 const MEDIA_TYPES = new Set(['image', 'record', 'video']);
 const cut = (value, length) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, length);
@@ -90,24 +91,31 @@ export function outgoingMediaEvidence(job, sources = {}) {
   return {text:parts.filter(Boolean).join('').slice(0, 3000), media};
 }
 
+/** Old QQ records may only provide the later read-back time or the original history timestamp. */
+export {outgoingDeliveryTime};
+
 /** Carry verified delivery evidence into a persistent API session's next turn.
  * The host already remembers its own generated prompt, but never sees the QQ
  * transport result unless the bridge explicitly supplies it.
  */
-export function recentSentMediaContext(rows, {chat, accountId = '', personaId = '', now = Date.now(), userWords = ''} = {}) {
+export function recentSentMediaContext(rows, {chat, accountId = '', personaId = '', floor = 0, now = Date.now(), excludeIds = [], userWords = ''} = {}) {
   const asksAboutMedia = /(?:刚才|刚刚|之前|上次|那张|这张|那个|这个|你发的|你拍的|你生成的|你说的).{0,18}(?:图|照片|视频|语音|声音|画|画面|内容)|(?:图|照片|视频|语音|声音).{0,12}(?:什么|内容|发了|拍了|做了)/.test(String(userWords));
   const windowMs = asksAboutMedia ? 24 * 60 * 60_000 : 10 * 60_000;
-  const selected = (Array.isArray(rows) ? rows : []).filter(row =>
-    row?.dir === 'out' && row.chat === chat && (row.accountId || '') === accountId
-    && row.personaId === personaId && row.delivery === 'sent'
-    && Array.isArray(row.media) && row.media.length > 0
-    && Number(row.time) > now - windowMs && Number(row.time) <= now
-  ).slice(-2);
+  const mediaRows = (Array.isArray(rows) ? rows : []).filter(row =>
+    row?.dir === 'out' && row.delivery === 'sent' && row.personaId === personaId
+    && Array.isArray(row.media) && row.media.length > 0);
+  const since = Math.max(floor, now - windowMs);
+  const selected = dialogueHistoryRows(mediaRows, {
+    key:chat, accountId, personaId, floor, now, excludeIds,
+  }).map(row => ({row, deliveredAt:outgoingDeliveryTime(row)}))
+    .filter(({deliveredAt}) => deliveredAt > since && deliveredAt <= now)
+    .sort((a, b) => a.deliveredAt - b.deliveredAt).slice(-2);
   if (!selected.length) return '';
-  return '【已发媒体的真实记录；区分生成要求、视觉模型观察与 QQ 回执】\n' + selected.map(row => {
+  return '【已发媒体的真实记录；区分生成要求、视觉模型观察与 QQ 回执】\n' + selected.map(({row, deliveredAt}) => {
+    const readBackLater = Number(row.verification?.checkedAt) > now;
     const details = row.media.map(item => {
       const noun = item.type === 'record' ? '语音' : item.type === 'video' ? '视频' : '图片';
-      const parts = [noun, item.qqObserved ? 'QQ记录已读回' : 'QQ已接收但尚未读回'];
+      const parts = [noun, item.qqObserved && !readBackLater ? 'QQ记录已读回' : 'QQ已接收但尚未读回'];
       if (item.type === 'record') parts.push(item.spokenText ? '送入合成器的台词：' + cut(item.spokenText, 360) + '（音频未转写）' : '台词未记录');
       else {
         if (item.request) parts.push('原要求：' + cut(item.request, 250));
@@ -118,6 +126,6 @@ export function recentSentMediaContext(rows, {chat, accountId = '', personaId = 
       }
       return parts.join('；');
     }).filter(Boolean);
-    return new Date(row.time).toISOString() + ' ' + (details.some(value => value.length > 35) ? details.join(' | ') : cut(row.text, 700));
+    return new Date(deliveredAt).toISOString() + ' ' + (readBackLater || details.some(value => value.length > 35) ? details.join(' | ') : cut(row.text, 700));
   }).join('\n') + (asksAboutMedia ? '\n如要确认图片或视频实际画面，可用 bridge_qq_read 读取这条已发媒体的原图或视频；不依据提示词猜测成品细节。' : '');
 }

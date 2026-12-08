@@ -10,10 +10,10 @@ export const MOBILE_DIALOGUE_RULES = [
   '图片、截图等产物用相应能力生成或获取。按实际回执区分提交、生成和QQ送达；未提交或处理失败时说清卡在哪一步。等待旧任务时，照常回应新话题。'
 ].join('');
 
-const PRIVATE_SESSION_RULES = '这是私聊：按双方真实身份和当前可见信息回应，尊重隐私边界，不把此处内容擅自带到其他会话。';
+const PRIVATE_SESSION_RULES = '这是手机 QQ 私聊。连发消息按实际顺序合看，当前明确纠正优先。此处的私密内容只在本对话使用。图片与截图走实际能力；提交、生成和 QQ 送达是分别核实的状态。';
 const GROUP_SESSION_RULES = '这是群聊：结合消息归属辨清发言人身份，只使用当前群可见且相关的信息，不泄露私聊内容，也不混淆成员。没有合适切入点时可以不说话，不强制回复。';
 
 export function mobileSessionRules({apiOnly = false, kind = 'private'} = {}) {
   if (!apiOnly) return '';
-  return MOBILE_DIALOGUE_RULES+'\n'+(kind === 'group' ? GROUP_SESSION_RULES : PRIVATE_SESSION_RULES);
+  return kind==='private'?PRIVATE_SESSION_RULES:MOBILE_DIALOGUE_RULES+'\n'+GROUP_SESSION_RULES;
 }

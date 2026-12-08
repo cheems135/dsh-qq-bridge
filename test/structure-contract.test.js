@@ -74,12 +74,13 @@ function mediaFixture(){
   return {tasks,state,events,audit,setAccount:value=>account=value,setPersona:value=>persona=value,setSource:value=>source=value};
 }
 
-test('waiting retries and unknown delivery cannot resubmit the same media; failed history does not hide active retry',()=>{
+test('failed attempts and unknown delivery cannot resubmit; explicit retry uses a new turn',()=>{
   const f=mediaFixture(),chat={key:'private:1',auditId:'turn'};
   const failed=f.tasks.begin(chat,'voice').task;f.tasks.finish(failed,'failed');
-  const retry=f.tasks.begin(chat,'voice').task;assert.notEqual(retry.id,failed.id);
-  f.tasks.finish(retry,'waiting_service');assert.equal(f.tasks.begin(chat,'voice').task.id,retry.id);
-  f.tasks.finish(retry,'unknown');assert.equal(f.tasks.begin(chat,'voice').duplicate,true);
+  assert.equal(f.tasks.begin(chat,'voice').task.id,failed.id);
+  const retryChat={...chat,auditId:'explicit-retry'},retry=f.tasks.begin(retryChat,'voice').task;assert.notEqual(retry.id,failed.id);
+  f.tasks.finish(retry,'waiting_service');assert.equal(f.tasks.begin(retryChat,'voice').task.id,retry.id);
+  f.tasks.finish(retry,'unknown');assert.equal(f.tasks.begin(retryChat,'voice').duplicate,true);
   assert.equal(f.state.mediaTasks.length,2);
   assert.equal(f.tasks.begin({...chat,auditId:'next-turn'},'voice').duplicate,false);
 });

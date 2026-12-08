@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {spawn} from 'node:child_process';
-import {writeFileSync,mkdtempSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdtempSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {publicWebsiteIp,checkedWebsiteUrl,requestWebsite} from '../website-mcp-http.js';
@@ -11,6 +11,7 @@ import {createWebsiteMcp} from '../website-mcp.js';
 import {createWebsiteMcpProtocol} from '../website-mcp-protocol.js';
 import {createAgentCapabilities} from '../agent-capabilities.js';
 import {createLocalAgent} from '../local-agent.js';
+import {toolActorIsOwner} from '../dialogue-persona.js';
 const origin='https://example.com';
 const html='<title>测试网站</title><a href="/articles">文章</a><a href="https://other.test/">跨站</a><form action="/search"><input name="q" type="search" placeholder="关键词"><input type="hidden" name="lang" value="zh"></form><form method="post" action="/login"><input type="password" name="password"></form>';
 const response=(text=html,url=origin,status=200)=>({status,text,url,type:'text/html'});
@@ -154,6 +155,70 @@ test('API tool registration and the local tool router share the exact website ex
   await registered.get('bridge_website_mcp').execute({action:'list'},{});
   await agent.localTools(context).bridge_tools.execute({action:'call',name:'bridge_website_mcp',arguments:{action:'list'}});
   assert.equal(calls.length,2);assert.deepEqual(calls[0].args,calls[1].args);agent.close();
+});
+
+test('a registered website tool repairs a changed public search form and can restore the old definition',async t=>{
+  let path='/search',authorized=true,onRead;
+  const f=fixture(async url=>{
+    const address=new URL(url);
+    if(address.pathname==='/'){onRead?.();return response(html.replace('action="/search"','action="'+path+'"'),url);}
+    if(address.pathname===path)return response('搜到了 '+address.searchParams.get('q'),url);
+    return response('not found',url,404);
+  });
+  const owner={...scope,personaId:'whale',key:'private:12345',chat:{kind:'private',key:'private:12345',userId:'12345'},meta:{kind:'user',speakerId:'12345'}};
+  const p=await f.manager.inspect(origin,owner),site=f.manager.save(p.previewId,owner),siteId=site.id;
+  await f.manager.bindSession(siteId,owner,async()=>({loginVerified:true}));
+  const source=readFileSync(new URL('../index.js',import.meta.url),'utf8');
+  const start=source.indexOf('      websiteMcp:async('),end=source.indexOf('      bilibili:',start);
+  assert(start>=0&&end>start);
+  const settings={owners:['12345'],activeAccountId:'a',agency:{enabled:true,browser:true,autonomous:true}};
+  const deps={agencyAuthorized:()=>authorized,websiteMcp:f.manager,settings,toolActorIsOwner,
+    activePersona:()=>({id:'whale'}),autonomyConfig:()=>({enabled:true}),browserController:{}};
+  const service=Function(...Object.keys(deps),'return ({'+source.slice(start,end)+'}).websiteMcp;')(...Object.values(deps));
+  let hostContext=owner;
+  const stub={status:()=>({}),close:()=>{}},registered=new Map();
+  const agent=createAgentCapabilities({ctx:{get:n=>n==='tools'?{register:d=>{registered.set(d.name,d);}}:null},
+    getConfig:()=>settings.agency,getContext:()=>hostContext,authorize:()=>true,browser:stub,desktop:stub,audio:stub,
+    getPhone:()=>({status:async()=>({})}),services:{websiteMcp:service}});
+  assert(agent.start());t.after(()=>agent.close());
+  const tool=registered.get('bridge_website_mcp'),run=(action,extra={})=>tool.execute({action,siteId,...extra},{});
+  const local=(action,extra={})=>agent.localTools({...owner,localTurn:true}).bridge_tools.execute({action:'call',name:tool.name,arguments:{action,siteId,...extra}});
+  assert(tool.parameters.properties.action.enum.includes('restore'));
+  const oldName=(await run('list')).tools.find(row=>row.name.includes('__search_')).name;
+  assert((await run('call',{name:oldName,arguments:{q:'闹钟'}})).ok);
+  path='/find';
+  await assert.rejects(run('call',{name:oldName,arguments:{q:'闹钟'}}),/404/);
+  const denied={...owner,key:'private:99999',chat:{kind:'private',key:'private:99999',userId:'99999'},meta:{kind:'user',speakerId:'99999'}};
+  for(const context of [denied,{...owner,chat:{...owner.chat,kind:'group'}},{...owner,panel:true},{...owner,meta:{kind:'proactive'}},{...owner,meta:{...owner.meta,allowSideEffects:false}},{...owner,personaId:'old'}]){
+    hostContext=context;await assert.rejects(run('refresh'),/权限/);
+  }
+  hostContext={...owner,meta:{kind:'proactive',initiativeAccountId:'a',initiativePersonaId:'whale'}};
+  const abandoned=await run('refresh');
+  assert.equal((await local('discard',{previewId:abandoned.previewId})).status,'discarded');
+  await assert.rejects(local('apply',{previewId:abandoned.previewId}),/预览/);
+  hostContext=owner;
+  const snapshot=await local('refresh');
+  assert(snapshot.changes.some(row=>row.before?.path==='/search'&&!row.after));
+  assert(snapshot.changes.some(row=>!row.before&&row.after?.path==='/find'));
+  assert.throws(()=>f.manager.save(snapshot.previewId,owner),/过期/);
+  assert(f.manager.tools(owner).some(tool=>tool.name===oldName));
+  await assert.rejects(f.manager.agent({action:'apply',siteId,previewId:snapshot.previewId},{...owner,personaId:'other'},{canMaintain:()=>true}),/预览/);
+  let checks=0;
+  await assert.rejects(f.manager.agent({action:'apply',siteId,previewId:snapshot.previewId},owner,{canMaintain:()=>++checks===1}),/权限/);
+  assert(f.manager.tools(owner).some(tool=>tool.name===oldName));
+  const receipt=await run('apply',{previewId:snapshot.previewId});
+  assert.equal(receipt.status,'applied');assert(f.manager.list(owner)[0].loginBound);
+  const newName=(await local('list')).tools.find(row=>row.name.includes('__search_')).name;
+  assert.notEqual(oldName,newName);
+  assert((await local('call',{name:newName,arguments:{q:'闹钟'}})).ok);assert.equal(new URL(f.requests.at(-1).url).pathname,'/find');
+  assert.deepEqual((await local('refresh')).changes,[]);
+  await assert.rejects(run('restore',{revision:'stale'}),/版本/);
+  assert.equal((await local('restore',{revision:receipt.revision})).status,'restored');
+  assert(f.manager.tools(owner).some(tool=>tool.name===oldName));assert(f.manager.list(owner)[0].loginBound);
+  const before=await run('refresh');f.manager.change(siteId,owner,{enabled:true});
+  await assert.rejects(run('apply',{previewId:before.previewId}),/已改变/);
+  onRead=()=>{authorized=false;};await assert.rejects(run('refresh'),/权限/);
+  assert(f.requests.every(row=>new URL(row.url).origin===origin));
 });
 test('a real website search receipt satisfies local search/read checks without redundant generic search',async()=>{
   const f=fixture(),p=await f.manager.inspect(origin,scope),s=f.manager.save(p.previewId,scope),name=s.id+'__'+s.tools.find(t=>t.name.startsWith('search_')).name;let modelCalls=0,toolCalls=0;

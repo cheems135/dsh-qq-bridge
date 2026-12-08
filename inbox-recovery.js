@@ -1,3 +1,4 @@
+import {incomingLedgerRows} from './incoming-batch.js';
 import {isProgressDelivery} from './delivery-outbox.js';
 
 // Admission acknowledges the handoff, not a completed reply. Never automatically
@@ -46,7 +47,7 @@ export async function restoreInboxPayload(job,readMessage,{selfId,current=()=>tr
  }
  const first=rows[0];
  return {...first,post_type:'message',self_id:String(selfId),user_id:first.user_id??first.sender.user_id,
-  message_id:ids[0],_bridgeReceivedAt:job.at,_bridgeReceivedIds:ids,
+  message_id:ids[0],_bridgeLedgerRows:incomingLedgerRows(rows.map(payload=>({payload,at:Number(payload.time)*1000||job.at}))),_bridgeReceivedAt:job.at,_bridgeReceivedIds:ids,
   message:rows.flatMap((row,i)=>[...(i?[{type:'text',data:{text:'\n'}}]:[]),...row.message])};
 }
 
@@ -92,8 +93,8 @@ export function markInterruptedInbox(inbox) {
 
 // A newer private message can cancel the in-flight answer and leave the older
 // message with `superseded`. Only the newest unanswered message in a chat is
-// eligible, and only while no later reply has already reached that chat. This
-// avoids replaying a backlog that would interrupt the user's latest message.
+// eligible. A recorded handoff or side effect requires verification before retry,
+// and later turns can already have taken responsibility for the old input.
 export function requeueSupersededAdmissions(inbox, audits, {accountId, now = Date.now(), maxAge = 24 * 3600000, outbox = []} = {}) {
   const candidates = new Map();
   const replySent = row => row?.deliveryState === 'sent' ||
@@ -107,6 +108,12 @@ export function requeueSupersededAdmissions(inbox, audits, {accountId, now = Dat
       .filter(row => row.accountId === accountId && row.chat === job.key && ids.every(id => (row.inboundIds || []).map(String).includes(id)))
       .sort((a, b) => b.at - a.at)[0];
     if (!audit || audit.status !== 'superseded') continue;
+    if (audit.messageIds?.length || audit.singingAttempted || audit.mediaExecution?.items?.length ||
+        ['queued','sending','sent','unknown'].includes(audit.deliveryState) ||
+        audit.outboxIds?.some(id => !isProgressDelivery(outbox.find(job => job.id === id))) ||
+        outbox.some(job => audit.id && job.auditId === audit.id && !isProgressDelivery(job))) continue;
+    if (audits.some(row => row !== audit && row.accountId === accountId && row.chat === job.key && row.at >= audit.at &&
+      idsOf(row.carriedIds).some(id => ids.includes(id)) && replySent(row))) continue;
     if (audits.some(row => row.accountId === accountId && row.chat === job.key && row.at > audit.at &&
       row.status === 'completed' && replySent(row))) continue;
     const previous = candidates.get(job.key);

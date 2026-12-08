@@ -1,7 +1,8 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {describeOperation} from './operation-policy.js';
+import {describeOperation,operationFingerprint} from './operation-policy.js';
 import {nativeDesktopDelegation} from './native-desktop.js';
 import {serviceTaskEvidence} from './task-progress.js';
+import {maintenanceInvocation} from './invocation-journal.js';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const OBSERVE=new Set(['observe','windows','snapshot','screenshot','scroll','wait','tabs','switch','back','focus','navigate','launch','capabilities','status','get','list','read','recent','targets','schema']);
 const ADMIN=new Set(['bridge_capabilities','bridge_operation_request','bridge_life_request','bridge_life_checkpoint','bridge_task','bridge_life_finish','bridge_life_adjust','bridge_qq_read','bridge_qq_api','bridge_context','bridge_screen_share','bridge_workspace','bridge_recharge','bridge_game','bridge_storage','bridge_drawing']);
@@ -46,6 +47,7 @@ export function createExecutionRuntime({policy,metaFor,trustedFor=()=>({}),journ
  }
  function preview(exec,context){
   try{
+   if(maintenanceInvocation(exec.name,exec.arguments))return;
    const delegated=nativeDesktopDelegation(exec);if(delegated){const p=entries.get(delegated.parent);if(OBSERVE.has(delegated.input.action)||p?.started){entries.set(exec,{delegate:true,parent:p,context,args:delegated.input});return; }return '桌面动作没有经过实际执行前的目标检查';}
    if(ADMIN.has(exec.name)||exec.name==='bridge_native'&&exec.arguments?.action==='schema')return;
    // These controllers validate and normalize their real target, then call
@@ -70,7 +72,8 @@ export function createExecutionRuntime({policy,metaFor,trustedFor=()=>({}),journ
  function observe(exec,context,result){
   const value=result?.value??result;if(value&&typeof value==='object'){const row={...value,observedAt:now(),toolName:exec.name};observations.set(context.sessionId,row);if(value.ui||value.data?.nodes)screens.set(context.sessionId,row);}
  }
- function finish(exec,context,result,{error}={}){
+ function finish(exec,context,result,{error,errorCode}={}){
+  if(maintenanceInvocation(exec.name,exec.arguments))return;
   observe(exec,context,result);const item=entries.get(exec);if(!item||item.delegate||!item.started||item.finished||item.inherited)return;
   item.finished=true;const value=result?.value??result,failed=!!error||result?.isError===true||value?.ok===false;
   const loginGesture=item.args.toolName==='bridge_browser'&&item.trusted.loginPage===true&&['credential','submit'].includes(item.trusted.loginControl)&&!item.trusted.oauthConsent&&['login','privacy'].includes(item.effect);
@@ -80,10 +83,22 @@ export function createExecutionRuntime({policy,metaFor,trustedFor=()=>({}),journ
   const processConfirmed=processCompleted&&['delete','command'].includes(item.effect);
   const unsafe=!loginGesture&&!['read','local','input','gesture'].includes(item.effect),queued=value?.queued===true,verified=processConfirmed||value?.verified===true||(item.effect!=='send'&&!value?.deliveryId&&!value?.deliveryIds?.length&&(value?.status==='sent'||!!value?.messageId||!!value?.message_id));
   const audioInputRejected=item.args.toolName==='bridge_audio'&&failed&&/^请提供网易云歌曲链接、分享卡片或真实音频地址/.test(String(error||''))&&!value?.taskId&&!value?.deliveryId&&!value?.deliveryIds?.length;
-  const notApplied=audioInputRejected||(item.effect==='send'||item.args.toolName==='bridge_life_artifact')&&(value?.status==='withheld'||failed&&value?.status!=='unknown')&&value?.queued===false&&value?.submitted===false&&!value?.deliveryId&&!value?.deliveryIds?.length;
-  const status=notApplied?'not_applied':failed?(item.effect==='read'?'failed':'unknown'):queued?'unknown':unsafe&&!verified?'accepted':'confirmed';
+  // Plain keyboard.press resolves its one key before dispatching any input.
+  // Locator focus, chords and partially sent sequences have no such guarantee.
+  const key=item.args.key;
+  const keyRejected=item.args.toolName==='bridge_browser'&&item.args.action==='press'&&(errorCode==='BROWSER_PRESS_INPUT_INVALID'||
+    !item.args.ref&&typeof key==='string'&&/^[\w-]{1,60}$/.test(key)&&error==='keyboard.press: Unknown key: "'+key+'"');
+  const notApplied=keyRejected||audioInputRejected||(item.effect==='send'||item.args.toolName==='bridge_life_artifact')&&(value?.status==='withheld'||failed&&value?.status!=='unknown')&&value?.queued===false&&value?.submitted===false&&!value?.deliveryId&&!value?.deliveryIds?.length;
+  // A generation with a platform task ID has a confirmed submission, while the
+  // artifact is still pending. Delivery and other unverified writes stay separate.
+  const generationCall=item.effect==='local'&&typeof item.args.prompt==='string'&&item.args.prompt.trim()&&
+    !item.args.taskId&&!item.args.promptId&&!value?.deliveryId&&!value?.deliveryIds?.length;
+  const serviceTask=serviceTaskEvidence(value,exec.name,now(),generationCall?operationFingerprint([exec.name,item.args]):'');
+  let status=notApplied?'not_applied':failed?(item.effect==='read'?'failed':'unknown'):queued?'unknown':unsafe&&!verified?'accepted':'confirmed';
+  if(generationCall&&serviceTask)status=serviceTask.state==='failed'?'failed':'confirmed';
   emit(item,status,{verified:!failed&&(verified||!unsafe),deliveryIds:value?.deliveryIds||[value?.deliveryId].filter(Boolean),error:String(error||value?.error||'').slice(0,200),coverage:queued?'已排队，尚未取得平台确认':String(value?.coverage||'').slice(0,350)});
-  if(item.stepId){const life=getLife();try{const deliveryIds=value?.deliveryIds||[value?.deliveryId].filter(Boolean);life?.settleStep(context.meta.lifeJobId,{accountId:context.accountId,personaId:context.personaId},item.stepId,{status:status==='accepted'?'unknown':status,evidence:{serviceTask:serviceTaskEvidence(value,exec.name,now()),operationId:item.id,error:String(error||value?.error||'').slice(0,300),coverage:String(value?.coverage||'').slice(0,350),verified:!failed&&(verified||!unsafe),deliveryId:value?.deliveryId||'',deliveryIds}});for(const id of deliveryIds){const delivery=getDelivery(id);if(delivery)life?.deliveryReceipt(id,delivery);}}catch{}}
+  if(item.stepId){const life=getLife();try{
+   const deliveryIds=value?.deliveryIds||[value?.deliveryId].filter(Boolean);life?.settleStep(context.meta.lifeJobId,{accountId:context.accountId,personaId:context.personaId},item.stepId,{status:status==='accepted'?'unknown':status,evidence:{serviceTask,operationId:item.id,error:String(error||value?.error||'').slice(0,300),coverage:String(value?.coverage||'').slice(0,350),verified:!failed&&(verified||!unsafe),deliveryId:value?.deliveryId||'',deliveryIds}});for(const id of deliveryIds){const delivery=getDelivery(id);if(delivery)life?.deliveryReceipt(id,delivery);}}catch{}}
  }
  function requested(context,name,args,question,extra={}){const actual=executableOperation(name,args),t=trusted(actual,context,extra);return policy.propose(metaFor(context),actual,t,question);}
  return {preview,begin,beginHost,finish,observe,requested,trusted,entryFor:exec=>entries.get(exec),observationFor:id=>observations.get(id),screenFor:id=>screens.get(id)};

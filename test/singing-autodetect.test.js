@@ -3,6 +3,7 @@ import {cleanGeneratedReplyDividers} from '../local-reply.js';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {requestsSinging,requestsDifferentCover,selectMediaIntent,mediaIntentHint,completeMediaReply,directMediaIntent,imageFirstReply,independentRequestedVoice} from '../media-intent.js';
+import {requestedAudioDelivery} from '../audio-delivery.js';
 import {selectReferenceSinging} from '../singing-policy.js';
 import {isRunningHubCover,runningHubAudioNodes} from '../runninghub-audio.js';
 import {naturalBubbleParts,stickerMessageGroups} from '../chat-bubbles.js';
@@ -52,7 +53,8 @@ test('API preflight selects verified stock, never workflow defaults, and preserv
  assert.deepEqual((await intentFor(settings)(request,key)).kinds,[]);
 });
 
-test('the real QQ reply dispatcher starts one configured cover on plain text and another chat reply does not wait',async()=>{
+for(const [formatRequest,expectedType] of [[request,'record'],[request+'，发成文件给我保存','file']])test('the real QQ reply dispatcher starts one cover, leaves chat responsive and delivers '+expectedType,async()=>{
+  const request=formatRequest;
   const audit={id:'cover',status:'completed',userWords:request,mediaUserWords:request,mediaIntent:{request,kinds:['voice'],cover:true}};
   const live={key,kind:'private',sendChain:Promise.resolve()};
   const actor={key,kind:'private',chatId:'12345',auditId:audit.id,turnKind:'user'};
@@ -60,7 +62,7 @@ test('the real QQ reply dispatcher starts one configured cover on plain text and
   let release,started;
   const pending=new Promise(resolve=>{release=resolve;});
   const active=new Promise(resolve=>{started=resolve;});
-  const deps={localAudioWorkflows:null,settings:{voice:{enabled:true,emotion:'auto'}},featureState:{generation:0,outbox:[]},state:{chats:{[key]:{sessionId:'s'}}},chats:new Map([['s',live]]),
+  const deps={requestedAudioDelivery,localAudioWorkflows:null,settings:{voice:{enabled:true,emotion:'auto'}},featureState:{generation:0,outbox:[]},state:{chats:{[key]:{sessionId:'s'}}},chats:new Map([['s',live]]),
     groupStopped:()=>false,recipientDenial:()=>false,wrongOwnerAddress:()=>false,auditById:id=>id===audit.id?audit:null,
     stripUnrequestedActions,completeMediaReply,directMediaIntent,requestsSinging,explicitlyRequestsImage:()=>false,removeDuplicatePassages:value=>value,imageFirstReply,independentRequestedVoice,
     naturalBubbleParts,cleanGeneratedReplyDividers,companionSettings:()=>({}), cfg:{plainText:false},
@@ -72,7 +74,7 @@ test('the real QQ reply dispatcher starts one configured cover on plain text and
     replyDeliveryFailure:(_chat,error)=>errors.push(error),log:()=>{},
   };
   const send=scopedSource('  function sendTextNow(','  /* ---------------- NapCat',deps,'sendTextNow');
-  const first=send(actor,'那我来一段。');
+  const first=send(actor,'那我来一段。\n[语音:唱歌]');
   await Promise.race([active,first.then(()=>{throw Error('no song was requested');})]);
   await send({...actor,auditId:undefined},'我也看见你的下一句了。');
   assert.deepEqual(sent.map(segment=>segment.type),['text','text']);
@@ -81,5 +83,5 @@ test('the real QQ reply dispatcher starts one configured cover on plain text and
   await first;
   assert.deepEqual(errors,[]);
   assert.deepEqual(jobs,[{text:'',performance:'sing',request}]);
-  assert.deepEqual(sent.at(-1),{type:'record',data:{file:'cover.wav'}});
+  assert.deepEqual(sent.at(-1),{type:expectedType,data:{file:'cover.wav'}});
 });

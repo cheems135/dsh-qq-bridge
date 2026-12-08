@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 import {discoverWebsite,discoverHtmlTools,websiteText,unsafeWebsiteOperation} from './website-mcp-discovery.js';
 import {requestWebsite,checkedWebsiteUrl} from './website-mcp-http.js';
 
@@ -50,20 +51,24 @@ export function createWebsiteMcp({storage,request=requestWebsite,onRecord=()=>{}
     return {...descriptor,inputSchema:{...t.inputSchema,properties:{...t.inputSchema.properties,folderId:{type:'string',description:'仅收藏可选。先读取收藏夹，再填写返回的收藏夹编号读取视频列表。'},section:{type:'string',enum:BILIBILI_SECTIONS,description:'当前绑定账号的关注、收藏或视频。视频还需填写官方视频 URL；仅限号主使用桥接浏览器登录状态。'}}}};
   }
   function tools(scope){return sitesFor(load(),scope).filter(s=>s.enabled).flatMap(site=>site.tools.map(t=>descriptor(site,t)));}
-  async function inspect(url,scope,{signal}={}){
+  async function inspect(url,scope,{signal,maintenance}={}){
     if(active>=2)throw Error('正在识别其他网站，请稍后再试');
     active++;
     try{
-      const site=await discoverWebsite(url,{request,signal:AbortSignal.any([AbortSignal.timeout(45000),...(signal?[signal]:[])])});
+      const fetchPage=maintenance?(target,options)=>request(checkedWebsiteUrl(target,maintenance.origin).href,{...options,origin:maintenance.origin}):request;
+      const discovered=await discoverWebsite(url,{request:fetchPage,signal:AbortSignal.any([AbortSignal.timeout(45000),...(signal?[signal]:[])])});
+      // Compare and apply the same JSON form that survives a storage reload.
+      const site=JSON.parse(JSON.stringify(discovered));
+      if(maintenance&&site.origin!==maintenance.origin)throw Error('网站来源已改变');
       for(const [key,draft]of drafts)if(now()-draft.at>15*60000)drafts.delete(key);
       if(drafts.size>=12)drafts.delete(drafts.keys().next().value);
-      const previewId=randomUUID();drafts.set(previewId,{site,accountId:scopeId(scope),at:now()});
+      const previewId=randomUUID();drafts.set(previewId,{site,accountId:scopeId(scope),at:now(),maintenance});
       return {previewId,site};
     }finally{active--;}
   }
   function save(previewId,scope){
     const draft=drafts.get(previewId);
-    if(!draft||draft.accountId!==scopeId(scope)||now()-draft.at>15*60000)throw Error('识别结果已过期，请重新识别');
+    if(!draft||draft.maintenance||draft.accountId!==scopeId(scope)||now()-draft.at>15*60000)throw Error('识别结果已过期，请重新识别');
     const state=load(),existing=sitesFor(state,scope).find(s=>s.id===draft.site.id);
     if(!existing&&sitesFor(state,scope).length>=20)throw Error('每个账号最多添加 20 个网站');
     const site={...draft.site,...(existing?.browserPersonas?{browserPersonas:existing.browserPersonas}:{}),accountId:scopeId(scope),revision:randomUUID()};
@@ -139,15 +144,66 @@ export function createWebsiteMcp({storage,request=requestWebsite,onRecord=()=>{}
     const tool=site.tools.find(t=>site.id+'__'+t.name===name);return execute(site,tool,args,scope,{...options,useBrowserSession:options.useBrowserSession===true});
   }
   async function test(previewId,name,args,scope,options={}){
-    const draft=drafts.get(previewId);if(!draft||draft.accountId!==scopeId(scope)||now()-draft.at>15*60000)throw Error('识别结果已过期，请重新识别');
+    const draft=drafts.get(previewId);if(!draft||draft.maintenance||draft.accountId!==scopeId(scope)||now()-draft.at>15*60000)throw Error('识别结果已过期，请重新识别');
     const tool=draft.site.tools.find(t=>t.name===name);if(!tool)throw Error('未找到待测试工具');return execute(draft.site,tool,args,scope,{...options,preview:true});
+  }
+  async function maintain(args,scope,{signal,canMaintain}){
+    function check(){
+      signal?.throwIfAborted();
+      if(!scope.key||!scope.personaId||typeof scope.accountId!=='string'||canMaintain?.()!==true)throw Error('当前会话没有维护此网站的权限');
+    }
+    check();
+    const identity=JSON.stringify([scope.accountId,scope.personaId,scope.key]);
+    const original=selected(args.siteId,scope);
+    if(args.action==='refresh'){
+      const maintenance={identity,origin:original.origin,revision:original.revision};
+      const {site,previewId}=await inspect(original.url,scope,{signal,maintenance});
+      try{
+        check();
+        if(site.id!==original.id||selected(original.id,scope).revision!==original.revision)throw Error('网站设置已改变，请重新识别');
+        const changes=[];
+        for(const name of new Set([...original.tools,...site.tools].map(tool=>tool.name))){
+          const before=original.tools.find(tool=>tool.name===name),after=site.tools.find(tool=>tool.name===name);
+          if(isDeepStrictEqual(before,after))continue;
+          const summary=tool=>tool?{path:new URL(tool.request.url).pathname,parameters:Object.keys(tool.inputSchema.properties||{}),required:tool.inputSchema.required||[]}:null;
+          const fields=before&&after?Object.keys({...before,...after}).filter(key=>!isDeepStrictEqual(before[key],after[key])):[];
+          changes.push({name,before:summary(before),after:summary(after),...(fields.length?{fields}:{})});
+        }
+        if(!changes.length)drafts.delete(previewId);
+        return {ok:true,siteId:site.id,revision:original.revision,changes,...(changes.length?{previewId}:{})};
+      }catch(error){drafts.delete(previewId);throw error;}
+    }
+    const state=load(),site=sitesFor(state,scope).find(site=>site.id===args.siteId&&site.enabled);
+    if(!site)throw Error('网站已停用或移除');
+    let tools;
+    if(args.action==='restore'){
+      const saved=site.previousTools;
+      if(!saved||saved.identity!==identity||saved.appliedRevision!==site.revision||site.revision!==args.revision)throw Error('没有与当前版本匹配的可恢复工具定义');
+      tools=saved.tools;
+      delete site.previousTools;
+    }else{
+      const draft=drafts.get(args.previewId);
+      if(!draft||draft.maintenance?.identity!==identity||draft.site.id!==site.id||now()-draft.at>15*60000)throw Error('没有当前会话的有效网站预览');
+      if(args.action==='discard'){drafts.delete(args.previewId);return {ok:true,status:'discarded',siteId:site.id};}
+      if(draft.maintenance.revision!==site.revision)throw Error('网站设置已改变，请重新识别');
+      tools=draft.site.tools;
+    }
+    const revision=randomUUID();
+    if(args.action==='apply')site.previousTools={identity,appliedRevision:revision,tools:site.tools};
+    site.tools=tools;site.revision=revision;
+    if(Buffer.byteLength(JSON.stringify(state))>4*1024*1024)throw Error('网站配置超过保存上限');
+    check();
+    saveState(state);
+    if(args.action==='apply')drafts.delete(args.previewId);
+    return {ok:true,status:args.action==='apply'?'applied':'restored',siteId:site.id,revision};
   }
   async function agent(args,scope,options={}){
     if(args.action==='list')return {ok:true,sites:sitesFor(load(),scope).filter(s=>s.enabled).map(s=>({id:s.id,title:s.title,url:s.url})),tools:tools(scope).map(t=>({name:t.name,description:t.description}))};
     if(args.action==='schema'){const schema=tools(scope).find(t=>t.name===args.name);if(!schema)throw Error('没有这个已启用的网站工具');return {ok:true,...schema};}
     if(args.action==='call')return call(args.name,args.arguments||{},scope,{...options,useBrowserSession:args.useBrowserSession===true});
+    if(['refresh','apply','discard','restore'].includes(args.action))return maintain(args,scope,options);
     throw Error('未知网站工具操作');
   }
-  return {inspect,save,change,tools,call,test,agent,bindSession,list:scope=>sitesFor(load(),scope).map(({browserPersonas,...site})=>({...site,loginBound:sessionBound({browserPersonas},scope)}))};
+  return {inspect,save,change,tools,call,test,agent,bindSession,list:scope=>sitesFor(load(),scope).map(({browserPersonas,previousTools,...site})=>({...site,loginBound:sessionBound({browserPersonas},scope)}))};
 }
 

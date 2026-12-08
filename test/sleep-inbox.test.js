@@ -1,11 +1,13 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {createSleepInbox} from '../sleep-inbox.js';
+import test from 'node:test';import assert from 'node:assert/strict';import {createSleepInbox,prepareUnreadReview,unreadReviewContext,SLEEP_REVIEW_RULE} from '../sleep-inbox.js';
 import {readFileSync} from 'node:fs';
+import {extractIncoming,segmentsOf} from '../bridge-features.js';
+import {qqHumanWords} from '../qq-poke.js';
 const scope={accountId:'a',personaId:'p',personaVersion:'v',key:'private:11111'};
 const payload=id=>({post_type:'message',message_type:'private',user_id:'11111',self_id:'22222',message_id:id,time:1794050000,sender:{nickname:'甲'},message:[{type:'text',data:{text:'睡醒再看看这个 '+id}},{type:'image',data:{file:'image-'+id}}]});
 test('sleep capture persists, deduplicates and merges only the current scope; media and original message identity survive restart',()=>{
  let rows=[],saves=0;const options={getRows:()=>rows,setRows:v=>rows=structuredClone(v),save:()=>saves++,now:()=>1794060000000};let box=createSleepInbox(options);
  assert.equal(box.capture(payload('1'),scope),true);assert.equal(box.capture(payload('1'),scope),false);box.capture(payload('2'),scope);box.capture(payload('3'),{...scope,personaId:'other'});assert.equal(saves,3);
- box=createSleepInbox(options);assert.equal(box.batches(()=>false).length,0);const batches=box.batches(s=>s.personaId==='p');assert.equal(batches.length,1);const b=batches[0];assert.deepEqual(b.payload._bridgeReceivedIds,['1','2']);assert.equal(b.payload.message.filter(s=>s.type==='image').length,2);assert.match(b.payload.message[1].data.text,/甲（11111）/);assert.equal(b.payload._sleepReview,true);assert.equal(b.payload._groupAttentionApproved,false);assert.equal(box.batches(s=>s.personaId==='p')[0].messageId,b.messageId);box.acknowledge(b.rows.map(r=>r.id));assert.equal(box.batches(s=>s.personaId==='p').length,0);assert.equal(rows.find(r=>r.id===b.rows[0].id).payload,undefined);assert.equal(rows.find(r=>r.scope.personaId==='other').status,'pending');
+ box=createSleepInbox(options);assert.equal(box.batches(()=>false).length,0);const batches=box.batches(s=>s.personaId==='p');assert.equal(batches.length,1);const b=batches[0];assert.deepEqual(b.payload._bridgeReceivedIds,['1','2']);assert.equal(b.payload.message.filter(s=>s.type==='image').length,2);assert.match(b.payload.message[0].data.text,/甲（11111）/);assert.equal(b.payload._sleepReview,true);assert.equal(b.payload._groupAttentionApproved,false);assert.equal(box.batches(s=>s.personaId==='p')[0].messageId,b.messageId);box.acknowledge(b.rows.map(r=>r.id));assert.equal(box.batches(s=>s.personaId==='p').length,0);assert.equal(rows.find(r=>r.id===b.rows[0].id).payload,undefined);assert.equal(rows.find(r=>r.scope.personaId==='other').status,'pending');
 });
 test('conversations and sender identities remain separate; queued backlog is not sent again after restart',()=>{
  let rows=[];const opts={getRows:()=>rows,setRows:v=>rows=v,save:()=>{}};let box=createSleepInbox(opts);box.capture(payload('1'),scope);box.capture({...payload('2'),message_type:'group',group_id:'55555',user_id:'33333'}, {...scope,key:'group:55555'});const batches=box.batches(()=>true);assert.equal(batches.length,2);assert.notEqual(batches[0].messageId,batches[1].messageId);box.acknowledge(batches[0].rows.map(r=>r.id));box=createSleepInbox(opts);assert.equal(box.batches(()=>true).length,1);assert.equal(box.batches(()=>true)[0].payload._groupAttentionApproved,true);
@@ -72,4 +74,65 @@ test('actual host waking hands off only after wake and acknowledges only durable
  box.capture(payload('3'),scope);accept=true;review();assert.equal(rows[1].status,'queued');review();assert.equal(calls,2);assert.equal(featureState.inbox.length,1);
  box.capture(payload('2'),scope);featureState.inbox.push({id:'22222:private:11111:2'});review();assert.equal(rows[1].status,'queued');assert.equal(calls,2);
  assert.match(source,/toolsEnabled:!payload\._sleepReview/);assert.match(readFileSync(new URL('../incoming-batch.js',import.meta.url),'utf8'),/return !payload\._sleepReview/);
+});
+
+test('sleep and reconnect reviews separate original words and attachments from their single runtime instruction, including queued legacy input',async()=>{
+ const source=readFileSync(new URL('../index.js',import.meta.url),'utf8');
+ const begin=source.indexOf('  async function buildContent('),end=source.indexOf('  const MAX_TURN_CONTEXT_CHARS',begin);
+ const deps={
+  sharedContext:async p=>({images:[],references:[],links:[],extracted:extractIncoming(p.message,p.self_id)}),
+  segmentsOf,qqHumanWords,unreadReviewContext,settings:{owners:['11111']},featureState:{},memories:{},
+  rememberQqMedia:()=>'',imagePart:async()=>({type:'image',data:'fixture'}),recordsAllowed:()=>false,sharedTurnHint:()=>''
+ };
+ const build=Function(...Object.keys(deps),'return ('+source.slice(begin,end).trim()+')')(...Object.values(deps));
+ for(const offline of [false,true]){
+  let rows=[];
+  const inbox=createSleepInbox({getRows:()=>rows,setRows:value=>{rows=value;},save(){}});
+  const first=payload('first'),second=payload('next');
+  first.message[0].data.text='旧消息甲';second.message[0].data.text='旧消息乙';second._bridgeCatchUp=offline;
+  inbox.capture(first,scope);inbox.capture(second,scope);
+  const {payload:current}=inbox.batches(()=>true)[0];
+  const oldIntro=offline?SLEEP_REVIEW_RULE.replace('醒来后的未读消息检查','重连后的未读消息检查').replaceAll('睡眠期间','离线期间').replace('现在醒来','现在重连'):'醒来后检查这些未读消息。'+SLEEP_REVIEW_RULE;
+  const legacy={...current,_bridgeReviewOffline:undefined,message:[{type:'text',data:{text:oldIntro}},...current.message.map(s=>s.data?{...s,data:{...s.data,_bridgeEvent:undefined}}:s)]};
+  for(const frame of [current,legacy]){
+   const cleaned=prepareUnreadReview(frame);
+   assert.equal(cleaned._bridgeMemoryUserText,'旧消息甲\n旧消息乙');
+   assert.equal(cleaned._bridgeMediaUserText,cleaned._bridgeMemoryUserText);
+   assert.equal(cleaned._bridgeReviewOffline,offline);
+   assert.match(unreadReviewContext(cleaned),offline?/重连后/:/醒来后/);
+   assert.deepEqual(cleaned.message.filter(s=>s.type==='image').map(s=>s.data.file),['image-first','image-next']);
+   assert.ok(cleaned.message.filter(s=>s.data?._bridgeEvent).every(s=>s.data.text.includes('甲（11111）')));
+   assert.equal(cleaned.message.filter(s=>s.data?._bridgeEvent).length,2);
+   assert.ok(!cleaned.message.some(s=>s.data?.text?.includes('未读消息检查')));
+   const words=extractIncoming(cleaned.message,cleaned.self_id).text;
+   const parts=await build(cleaned,words,scope.key);
+   assert.equal(parts.allowSideEffects,false);
+   assert.equal(cleaned._bridgeMemoryUserText,'旧消息甲\n旧消息乙');
+   assert.equal(parts.filter(p=>p.text===unreadReviewContext(cleaned)).length,1);
+   assert.ok(![...parts.userParts].some(p=>p.text.includes('旧请求不授权')||p.text.includes('先判断是否')));
+   assert.deepEqual([...parts.userParts].map(p=>p.text),[words]);
+
+  }
+ }
+ assert.match(source,/if\(payload\._sleepReview\)payload=prepareUnreadReview\(payload\)/);
+ assert.match(source,/content\.allowSideEffects=false;content\.unshift\(\{type:'text',text:unreadReviewContext\(payload\)\}/);
+ assert.match(source,/if\(payload\._sleepReview\)requestMessages\.push\(\{role:'system',_localContextKind:'instruction',content:unreadReviewContext\(payload\)\}/);
+});
+
+test('mixed group unread records retain each speaker without attributing the aggregate to the latest participant',()=>{
+ let rows=[];
+ const inbox=createSleepInbox({getRows:()=>rows,setRows:value=>{rows=value;},save(){}});
+ const key='group:55555';
+ const first={...payload('early'),message_type:'group',group_id:'55555'};
+ const last={...payload('late'),message_type:'group',group_id:'55555',user_id:'33333',sender:{nickname:'乙'}};
+ inbox.capture(first,{...scope,key});inbox.capture(last,{...scope,key});
+ const {payload:frame}=inbox.batches(()=>true)[0];
+ for(const input of [frame,{...frame,_bridgeLedgerRows:undefined}]){
+  const reviewed=prepareUnreadReview(input);
+  assert.equal(reviewed._bridgeReviewMultipleSpeakers,true);
+  assert.equal(reviewed._bridgeMemoryUserText,'');
+  assert.equal(reviewed._bridgeMediaUserText,'');
+  assert.deepEqual(reviewed.message.filter(s=>s.data._bridgeEvent).map(s=>s.data.text.match(/（(\d+)）/)[1]),['11111','33333']);
+ }
+ assert.deepEqual(frame._bridgeLedgerRows.map(r=>[r.speakerId,r.messageId]),[['11111','early'],['33333','late']]);
 });

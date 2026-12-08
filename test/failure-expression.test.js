@@ -10,9 +10,18 @@ test('failure explanation uses a draft and one text-only factual review and pres
  assert.equal(calls,2);assert.equal(result.source,'model');assert.match(result.text,/先等等/);
 });
 
+test('a classified cause is stated instead of hedged, while unconfirmed parts may stay uncertain',async()=>{
+ const facts=failureFacts({kind:'image',error:Object.assign(Error('工作流「K2」的固定提示词与本次画面要求冲突：1girl。尚未提交生图'),{code:'IMAGE_FIXED_PROMPT_CONFLICT'})});
+ assert.equal(facts.issue.category,'prompt-conflict');
+ const hedged=await explainFailure({facts,complete:async()=>JSON.stringify({stage:facts.stage,text:'卡在哪一步我还不太确定，应该是流程那头的问题。'})});
+ assert.equal(hedged.source,'fallback');assert.match(hedged.text,/固定词|提示词/);assert.doesNotMatch(hedged.text,/不确定/);
+ const honest=await explainFailure({facts,complete:async()=>JSON.stringify({stage:facts.stage,text:'固定词和你要的画面对不上，图还没提交；改掉它能不能出我也说不准。'})});
+ assert.equal(honest.source,'model');assert.match(honest.text,/说不准/);
+});
+
 test('model outage falls back once without claiming a failed unknown task or retrying',async()=>{
  let calls=0;const result=await explainFailure({facts:failureFacts({stage:'unknown',kind:'voice',error:'401'}),complete:async()=>{calls++;throw Error('unavailable');}});
- assert.equal(calls,1);assert.equal(result.source,'fallback');assert.match(result.text,/不能确认最终结果/);assert.doesNotMatch(result.text,/验证没通过/);
+ assert.equal(calls,1);assert.equal(result.source,'fallback');assert.match(result.text,/最终结果有没有出来/);assert.doesNotMatch(result.text,/验证没通过/);
 });
 
 test('timeout and changed conversation prevent late explanations from escaping',async()=>{

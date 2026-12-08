@@ -50,7 +50,7 @@ test('routed local media reports the real failed receipt rather than a missing f
  const begin=source.indexOf('  async function runRoutedLocalMedia('),end=source.indexOf('  async function connectedSpeech(',begin);
  const body={receipts:[{tool:'image',ok:false,error:'工作流「测试」没有参考图输入映射',invocationId:'failed-image'},{tool:'image',ok:false,error:'重复调用',duplicate:true},{tool:'search',ok:false,error:'无关的搜索失败'}],attachments:[]};
  let submitted=0;
- const deps={settings:{localChat:{}},isLoopbackUrl:()=>true,invocationScope:()=>({}),featureState:{generation:0},applyLocalPortraitPlan:()=>({}),photoPromptPlan:()=>({}),activePersona:()=>({}),localPersonaReference:()=>null,apiModeController:new AbortController(),runWithHostTools:async()=>{submitted++;return {ok:true,body};},currentScheduleScope:()=>({}),personaPromptText:()=>'',personaWaitStyle:()=>'',connectionPromptModel:()=>{},localMediaFailure};
+ const deps={workshopLocalImagePlan:async plan=>plan,settings:{localChat:{}},isLoopbackUrl:()=>true,invocationScope:()=>({}),featureState:{generation:0},applyLocalPortraitPlan:()=>({}),photoPromptPlan:()=>({}),activePersona:()=>({}),localPersonaReference:()=>null,apiModeController:new AbortController(),runWithHostTools:async()=>{submitted++;return {ok:true,body};},currentScheduleScope:()=>({}),personaPromptText:()=>'',waitStyleForChat:()=>'',connectionPromptModel:()=>{},localMediaFailure};
  const run=Function(...Object.keys(deps),'return ('+source.slice(begin,end).trim()+')')(...Object.values(deps));
  await assert.rejects(run('image','普通测试','private:test'),error=>error.message.includes('没有参考图输入映射')&&error.invocationId==='failed-image');
  assert.equal(submitted,1);

@@ -1,6 +1,9 @@
 import {calendarNow} from './life-memory.js';
 
+import {CONVERSATION_PAUSE_MS} from './conversation-care.js';
+
 const hour = 60 * 60_000;
+
 const greeting = /^(?:早|早安|早上好|上午好|中午好|午安|下午好|晚上好)[呀啊哦喔啦呢～~]*$/u;
 const goodnight = /^晚安[呀啊哦喔啦呢～~]*$/u;
 const waking = /^(?:(?:我)?(?:刚刚?|才|这才)(?:睡醒|醒来|醒|起床)(?:了)?|(?:我)?(?:睡醒|醒|起床)了)[呀啊哦啦呢～~]*$/u;
@@ -18,7 +21,7 @@ const routines = [
   {
     activity: '吃饭',
     says: /^(?:我)?(?:先|要|得|准备|打算|这就|马上)?(?:去)?吃(?:早饭|早餐|午饭|午餐|晚饭|晚餐|饭)(?:了|去)?[呀啊哦啦呢～~]*$/u,
-    asks: /(?:饭?吃完|吃好)(?:早饭|午饭|晚饭|饭)?(?:了)?(?:没|吗|嘛|了[？?])/u,
+    asks: /(?:吃完|吃好)(?:早饭|午饭|晚饭|饭)?(?:了)?(?:没|吗|嘛|了[？?])/u,
   },
   {
     activity: '修东西',
@@ -39,9 +42,11 @@ function clauses(words) {
     .filter(clause => clause && !/[？?]/u.test(clause));
 }
 
-function routineDeparture(words, turns = clauses(words)) {
+function routineDeparture(words, turns) {
   if (/提醒我|问我|叫醒我|催我/u.test(withoutQuotes(words))) return null;
-  return routines.find(({says}) => turns.some(turn => says.test(turn))) || null;
+  const last = turns.at(-1) || '';
+  if (goodnight.test(last)) return routines[0];
+  return routines.find(({says}) => says.test(last)) || null;
 }
 
 export function conversationTimingHint(words, {now = Date.now(), receivedAt = now} = {}) {
@@ -65,20 +70,48 @@ export function conversationTimingHint(words, {now = Date.now(), receivedAt = no
   return '【问候与收尾】现在 '+current.clock+'。'+(sent?'这句话发于 '+sent.day+' '+sent.clock+'，按当时的语境接。':'')+guidance;
 }
 
+function recentDeparture(lastUser, now) {
+  const at = Number(lastUser?.at);
+  if (!(at > 0 && at <= now && now - at < CONVERSATION_PAUSE_MS)) return null;
+  const words = withoutQuotes(lastUser.text);
+  const last = words.split(/[，,。！!；;\n]/u).map(part => part.trim()).filter(Boolean).at(-1);
+  return routineDeparture(words, clauses(last));
+}
+
 export function initiativeTimingHint(lastUser, now = Date.now()) {
-  if (!lastUser) return '';
+  if (!(Number(lastUser?.at) > 0)) return '';
   const elapsed = now - Number(lastUser.at);
   const earlierDay = elapsed >= hour && conversationTime(Number(lastUser.at)).day !== conversationTime(now).day;
-  const routine = routineDeparture(lastUser.text);
+  const routine = recentDeparture(lastUser, now);
   return [
     (earlierDay || elapsed >= 6 * hour) && '上次对方发言已隔了很久。旧话当背景，开场贴合当前时段。是否已醒、已吃饭或正在忙都未知。',
     routine && '对方之前说要'+routine.activity+'，进度未知。让这段话自然收尾，有具体的新想法可照常分享。',
   ].filter(Boolean).join('');
 }
 
-export function routineFollowupDenial(words, lastUser) {
-  const routine = lastUser && routineDeparture(lastUser.text);
-  if (!routine) return '';
-  const text = withoutQuotes(words).replace(/\[[^\]\n]*\]/gu, '');
-  return routine.asks.test(text) ? '对方说要'+routine.activity+'，未要求追问进度' : '';
+// Only a draft entirely about checking progress can be held. Classify the full
+// draft before delivery splits it, so line breaks do not change its meaning.
+export function routineQuestionActivity(words) {
+  const original = withoutQuotes(words);
+  if (/\[(?:图|图片|照片|视频|表情包)[:：][^\]\n]+\]/u.test(original)) return '';
+  const plain = original.replace(/\[[^\]\n]*\]/gu, ' ').trim();
+  const text = plain || original.match(/^\[(?:语音|声音)[:：]([^\]\n]+)\]$/u)?.[1] || '';
+  const parts = text.split(/[，,。！!；;…\n]+|(?<=[？?])/u).map(part => part.trim()).filter(Boolean);
+  const questions = parts.filter(part => !/^(?:没催你|(?:我)?(?:就|只)?(?:是)?想问(?:你)?(?:一下|一声)?)[哦呀啊啦～~]*$/u.test(part));
+  if (!questions.length) return '';
+  const asksOnly = (part, asks) => {
+    const match = asks.exec(part.replace(/^(?:(?:我)?(?:就|只)?(?:是)?想问(?:你)?(?:一下|一声)?)[：:]?/u, ''));
+    if (!match) return false;
+    const prefix = match.input.slice(0, match.index);
+    const suffix = match.input.slice(match.index + match[0].length);
+    return /^(?:你(?:那边)?|现在|已经|还|(?:早|午|晚)?(?:餐|饭)|澡)*$/u.test(prefix)
+      && /^[呀啊哦呢啦嘛么没～~？?]*$/u.test(suffix);
+  };
+  return routines.find(({asks}) => questions.every(part => asksOnly(part, asks)))?.activity || '';
+}
+
+export function routineFollowupDenial(words, lastUser, now = Date.now(), activity = routineQuestionActivity(words)) {
+  if (!activity) return '';
+  const routine = recentDeparture(lastUser, now);
+  return routine?.activity === activity ? '对方说要'+routine.activity+'，未要求追问进度' : '';
 }

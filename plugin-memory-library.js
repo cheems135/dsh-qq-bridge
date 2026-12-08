@@ -8,6 +8,40 @@ const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('h
 const missing=()=>Object.assign(Error('Memory document does not exist'),{code:'ENOENT'});
 const docPattern=/^(?:growth-)?[a-f0-9]{64}\.json$/;
 const sourcePattern=/^source-([a-f0-9]{64})-([a-f0-9]{64})\.json$/;
+// Qualified references are opaque in a portable archive. A period and a split
+// source retain their structure so the calendar can still trace folded evidence.
+function qqReceipt(account,id){
+ const value=String(id||'');
+ if(!value||/^qqref-[0-9a-f]{64}(?::part\d+)?$/.test(value)||value.startsWith('learning:'))return value;
+ const period=/^((?:day|month|year):\d{4}-\d\d-\d\d)(?::(.+))?$/.exec(value);
+ if(period)return period[2]?period[1]+':'+qqReceipt(account,period[2]):value;
+ const [,base,part]=/^(.*?)(:part\d+)?$/.exec(value);
+ return 'qqref-'+digest([account||'',base])+(part||'');
+}
+function qualifyLegacyEvidence(kind,doc){
+ const account=doc.meta.accountId||'',ref=id=>qqReceipt(account,id);
+ if(kind==='calendar'&&doc.meta.kind==='life'){
+  for(const c of doc.conversations||[])c.sourceAccountId??=account;
+  return;
+ }
+ if(!doc.meta.key||!['growth','calendar'].includes(kind))return;
+ function remap(item){
+  if(item.role==='learning'||item.role==='simulated')return;
+  if(item.id)item.id=ref(item.id);
+  if(item.sourceIds)item.sourceIds=item.sourceIds.map(ref);
+  if(item.originalIds)item.originalIds=item.originalIds.map(ref);
+  for(const e of item.evidence||[])if(e.sourceId)e.sourceId=ref(e.sourceId);
+ }
+ if(kind==='calendar'){
+  for(const day of Object.values(doc.pending||{}))for(const row of day.rows||[])remap(row);
+  for(const record of [...doc.days||[],...doc.months||[],...doc.years||[]])for(const event of record.events||[])remap(event);
+  for(const item of doc.anchors?.items||[])if(item.source?.messageIds)item.source.messageIds=item.source.messageIds.map(ref);
+ }else{
+  for(const job of doc.queue||[])for(const event of job.record?.events||[])remap(event);
+  for(const record of doc.history||[])for(const change of record.changes||[])remap(change);
+  for(const row of doc.omissions||[])if(row.sources)row.sources=row.sources.map(ref);
+ }
+}
 
 export function libraryFile(kind,meta,accountId=meta.accountId||''){
  const key=meta.key||'';
@@ -15,7 +49,7 @@ export function libraryFile(kind,meta,accountId=meta.accountId||''){
  const parts=kind==='calendar'?[meta.kind,accountId,key,meta.personaId]:[accountId,key,meta.personaId];
  return (kind==='growth'?'growth-':'')+digest(parts)+'.json';
 }
-export function createPluginMemoryStorage(kind,{storage,activeAccount,location,personaVersion=(_,v)=>v}){
+export function createPluginMemoryStorage(kind,{storage,activeAccount,location,personaVersion=(_,v)=>v,memoryAccounts=()=>[]}){
  let tag='',catalog=null;
  function register(c,meta){
   const virtual=libraryFile(kind,meta,c.account),stable=libraryFile(kind,meta,PLUGIN_MEMORY_OWNER);
@@ -23,17 +57,21 @@ export function createPluginMemoryStorage(kind,{storage,activeAccount,location,p
   return c.docs.get(virtual);
  }
  function index(){
-  const account=activeAccount()||'',next=JSON.stringify([location(),account]);
+  const account=activeAccount()||'',accounts=kind==='learning'?memoryAccounts():[],next=JSON.stringify([location(),account,accounts]);
   if(catalog&&tag===next)return catalog;
   const files=storage.list(), c={account,docs:new Map(),aliases:new Map(),origins:new Map(),files:new Set(files)};
   for(const file of files){
    if(!docPattern.test(file))continue;
-   let doc;try{doc=storage.read(file);}catch(error){if(error.code==='MEMORY_CORRUPT'||error.code==='ENOENT')continue;throw error;}
+   let doc;try{doc=storage.read(file);}catch(error){if(error.code==='MEMORY_CORRUPT'||error.code==='ENOENT'||kind==='growth'&&error instanceof SyntaxError)continue;throw error;}
    if(!doc?.meta||libraryFile(kind,doc.meta)!==file)continue;
    const group=register(c,doc.meta);
    c.origins.set(file,doc.meta.accountId||'');
    c.aliases.set(file.slice(0,-5),group);
    if(file!==group.stable)group.legacy.push(file);
+  }
+  if(kind==='learning'){
+   const known=new Set([account,PLUGIN_MEMORY_OWNER,...accounts,...c.origins.values()]);
+   for(const group of c.docs.values())for(const origin of known)c.aliases.set(libraryFile(kind,group.meta,origin).slice(0,-5),group);
   }
   if(kind==='hub')for(const file of files){
    const parts=sourcePattern.exec(file);if(!parts)continue;
@@ -57,6 +95,13 @@ export function createPluginMemoryStorage(kind,{storage,activeAccount,location,p
    const other=c.aliases.get(id);
    return other?libraryFile(kind,other.meta,dest).slice(0,-5):id;
   });
+  if(kind==='learning')for(const use of doc.applications||[]){
+   for(const ref of [...use.sources||[],...use.materialReviews||[]]){
+    if(typeof ref?.scope!=='string'||!docPattern.test(ref.scope))continue;
+    const owner=c.aliases.get(ref.scope.slice(0,-5));
+    if(owner)ref.scope=libraryFile(kind,owner.meta,dest);
+   }
+  }
   doc.meta=kind==='hub'?{accountId:dest,key:group.meta.key}:{...group.meta,accountId:dest};
   return doc;
  }
@@ -78,8 +123,15 @@ export function createPluginMemoryStorage(kind,{storage,activeAccount,location,p
   }
   let union;
   for(const source of group.legacy){
-   const doc=convert(storage.read(source),group,c,c.account);
-   union=union?mergeSyncJson(union,doc,{key:kind==='hub'?'memory/memory-hub/'+file:'',prefer:'phone'}):doc;
+   const raw=storage.read(source);
+   qualifyLegacyEvidence(kind,raw);
+   if(kind==='hub'&&raw.withdrawn?.length){
+    raw.withdrawnSources=[...new Set([...(raw.withdrawnSources||[]),...raw.withdrawn.map(id=>JSON.stringify([raw.meta.accountId||'',String(id)]))])];
+    delete raw.withdrawn;
+   }
+   const doc=convert(raw,group,c,c.account);
+   const key=kind==='hub'?'memory/memory-hub/'+file:kind==='growth'?'memory/persona-growth/'+file:'';
+   union=union?mergeSyncJson(union,doc,{key,prefer:'phone'}):doc;
   }
   if(!union)throw missing();
   return union;
@@ -100,7 +152,10 @@ export function createPluginMemoryStorage(kind,{storage,activeAccount,location,p
  function list(){
   const c=index(),files=[];
   for(const [file,g] of c.docs){
-   if(g.deleted===undefined)g.deleted=c.files.has(g.stable)&&storage.read(g.stable).libraryDeleted===true;
+   if(g.deleted===undefined){
+    try{g.deleted=c.files.has(g.stable)&&storage.read(g.stable).libraryDeleted===true;}
+    catch(error){if(kind==='growth'&&(error instanceof SyntaxError||error.code==='MEMORY_CORRUPT'||error.code==='ENOENT'))continue;throw error;}
+   }
    if(g.deleted||!c.files.has(g.stable)&&!g.legacy.length)continue;
    files.push(file);if(kind==='hub')for(const id of g.sources.keys())files.push('source-'+file.slice(0,-5)+'-'+id+'.json');
   }
@@ -118,5 +173,5 @@ export function createPluginMemoryStorage(kind,{storage,activeAccount,location,p
   storage.write(g.stable,{meta:{...g.meta,accountId:PLUGIN_MEMORY_OWNER},libraryDeleted:true});
   c.files.add(g.stable);g.deleted=true;
  }
- return {list,read,write,remove,prepare,reload(){catalog=null;}};
+ return {list,read,write,remove,prepare,qqReceipt,reload(){catalog=null;}};
 }

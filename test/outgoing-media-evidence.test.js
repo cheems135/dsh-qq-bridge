@@ -99,3 +99,58 @@ test('the next turn sees the observed image before a long generation prompt', ()
   assert.match(context,/QQ记录已读回/);
   assert.ok(context.length<800);
 });
+
+test('media follows the dialogue reset, withdrawal and replay boundaries even when explicitly requested', () => {
+  const now = Date.parse('2026-11-16T12:00:00Z');
+  const floor = now - 5000;
+  const base = {dir:'out', chat:'private:owner', accountId:'a', personaId:'p', delivery:'sent', media:[{type:'image'}]};
+  const rows = [
+    {...base, time:floor, text:'清除前的图片'},
+    {...base, time:floor+1, retracted:true, text:'已经撤回的图片'},
+    {...base, time:floor+2, deliveryRole:'progress', text:'发送进度占位'},
+    {...base, time:floor+3, sourceMessageIds:['part-id'], text:'当前批次附件'},
+    {...base, time:floor+4, messageId:'self-id', text:'当前消息'},
+    {...base, time:now+1, text:'后来才发出的图片'},
+  ];
+  const scope = {chat:base.chat, accountId:'a', personaId:'p', now, floor, excludeIds:['self-id','part-id'], userWords:'你上次发的照片是什么内容'};
+  assert.equal(recentSentMediaContext(rows, scope), '');
+  const live = {...base, time:now, text:'能提起的媒体'};
+  assert.equal(recentSentMediaContext([...rows, live], scope), recentSentMediaContext([live], scope));
+  assert.match(recentSentMediaContext([live], scope), /能提起的媒体/);
+});
+
+test('catch-up insertion order cannot displace the latest two actual sends', () => {
+  const now = Date.parse('2026-11-16T12:00:00Z');
+  const base = {dir:'out', chat:'private:owner', accountId:'a', personaId:'p', delivery:'sent', media:[{type:'image'}]};
+  const rows = [
+    {...base, time:now-1000, text:'最近发的图'},
+    {...base, time:now-2000, text:'上一次的图'},
+    {...base, time:now-3000, text:'补录的旧图'},
+  ];
+  const context = recentSentMediaContext(rows, {chat:base.chat, accountId:'a', personaId:'p', now});
+  assert.match(context, /上一次的图[\s\S]*最近发的图/);
+  assert.doesNotMatch(context, /补录的旧图/);
+});
+
+test('delivery, rather than queue order, determines what media was visible at the inbound event', () => {
+  const now = Date.parse('2026-11-16T12:00:00Z');
+  const scope = {chat:'private:owner', accountId:'a', personaId:'p', now};
+  const base = {dir:'out', chat:scope.chat, accountId:'a', personaId:'p', time:now-100, delivery:'sent', media:[{type:'image'}]};
+  const rows = [
+    {...base, time:now-15*60_000, shareContext:{deliveredAt:now-10}, text:'排队很久的图'},
+    {...base, time:now-200, verification:{acceptedAt:now-20}, text:'经过接收的图'},
+    {...base, verification:{checkedAt:now-80}, text:'较早核对的图'},
+    {...base, verification:{checkedAt:now+20}, text:'事后才有的读回'},
+    {...base, verification:{acceptedAt:now+10}, text:'尚未接收的图'},
+    {...base, shareContext:{deliveredAt:now+15}, text:'尚未发出的分享'},
+  ];
+  const context = recentSentMediaContext(rows,scope);
+  assert.match(context, /经过接收的图[\s\S]*排队很久的图/);
+  assert.doesNotMatch(context, /较早核对|事后才有|尚未接收的图|尚未发出的分享/);
+  assert.match(context, new RegExp(new Date(now-10).toISOString().replace('.', '\\.')));
+  assert.equal(recentSentMediaContext([rows[0]],{...scope,floor:now-1000}), '');
+  const laterCheck = {...base, verification:{acceptedAt:now-10, checkedAt:now+20}, media:[{type:'image',qqObserved:true}], text:'[图片；QQ记录已读回]'};
+  const earlyContext = recentSentMediaContext([laterCheck],scope);
+  assert.match(earlyContext, /已接收但尚未读回/);
+  assert.doesNotMatch(earlyContext, /记录已读回/);
+});

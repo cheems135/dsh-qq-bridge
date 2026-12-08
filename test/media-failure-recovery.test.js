@@ -1,4 +1,5 @@
 import {explainFailure,failureFacts} from '../failure-expression.js';
+import {recipientIdentity} from '../contact-policy.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -14,13 +15,50 @@ test('image correction receives the full review and previous draft without submi
  }});
  await studio.prepare('夏日短裙风格');assert.equal(drafts.length,2);assert.deepEqual(drafts[1].repairFeedback.issues,issues);assert.equal(drafts[1].repairFeedback.previousPrompt,scene);assert.match(drafts[1].repairFeedback.instruction,/earlier model draft/);assert.equal(submissions,0);
 });
-test('actual group and private media failure explanation queues one natural text, not a generation retry',async()=>{
- for(const kind of ['group','private']){
-  const queued=[],task={id:'t',kind:'image',status:'failed',accountId:'a',auditId:'audit',error:'提示词核对未通过，尚未调用生图接口'},chat={kind,key:kind+':123',chatId:'123',auditId:'audit'},deps={explainFailure,failureFacts,featureState:{generation:0},conversationScope:()=> 'scope',activePersona:()=>({id:'p',prompt:'角色'}),calendarSafeText:v=>v,personaPromptText:()=> '角色',auditById:()=>({userWords:'发一张照片'}),operationContext:()=>[],askModel:async()=> JSON.stringify({stage:'failed',text:'刚才那张没开始画，提示词里的白天和现在夜里撞上了'}),effectiveModel:()=>({}),stopped:false,accountPaused:false,localIssueReply:()=> 'fallback',personaWaitStyle:()=>({}),personaContextIdentity:()=> 'v',queueOutgoing:(c,segments)=>{queued.push({c,segments});return 'queued';},saveFeatures:()=>{}};
-  await extract('explainMediaFailure',deps)(chat,task);assert.equal(queued.length,1);assert.equal(queued[0].segments[0].type,'text');assert.equal(queued[0].c.mediaCaptionHandled,true);assert.equal(task.noticeDeliveryId,'queued');assert.equal(task.failureContextPending,false);
+test('media failure uses the bound recipient for drafting and fact review across private and group replies',async()=>{
+ const settings={owners:['12345'],userNotes:{'12345':'号主备注','54321':'普通联系人备注'}};
+ const card='虚构完整角色卡。'.repeat(60)+'卡片结尾标记';
+ for(const [kind,id] of [['private','12345'],['private','54321'],['group','12345']]){
+  const chat={kind,key:kind+':'+id,chatId:id,auditId:'audit',isOwner:true};
+  const task={id:'t',kind:'image',status:'failed',accountId:'a',auditId:'audit',error:'提示词核对未通过，尚未调用生图接口',failureContextPending:true};
+  const queued=[],calls=[],reply='刚才那张没开始画，提示词里的白天和现在夜里撞上了';
+  const deps={explainFailure,failureFacts,recipientIdentity,settings,featureState:{generation:0},conversationScope:()=> 'scope',
+   activePersona:()=>({id:'p',prompt:card}),personaPromptText:p=>p.prompt,auditById:()=>({userWords:'发一张照片'}),
+   operationContext:()=>[{role:'user',text:'我想要夜景'}],askModel:async(rule,input,...args)=>{calls.push({rule,input:JSON.parse(input),args});return JSON.stringify({stage:'failed',text:reply});},
+   effectiveModel:()=>({}),stopped:false,accountPaused:false,personaContextIdentity:()=> 'v',
+   queueOutgoing:(c,segments)=>{queued.push({c,segments});return 'queued';},saveFeatures:()=>{}};
+  await extract('explainMediaFailure',deps)(chat,task);
+  assert.equal(calls.length,2);assert.equal(queued.length,1);
+  for(const {rule,input,args} of calls){
+   assert.ok(rule.includes(recipientIdentity(chat.key,settings)),kind+': verify bound contact scope');
+   if(kind==='group')assert.doesNotMatch(rule,/号主备注|普通联系人备注|QQ ID=12345/);
+   assert.equal(input.request,'发一张照片');assert.equal(input.error,task.error);assert.equal(input.stage,'failed');
+   assert.deepEqual(input.recent,[{role:'user',text:'我想要夜景'}]);assert.equal(args[0],400);assert.equal(args[3],true);
+  }
+  assert.equal(calls[0].input.personaStyle,card);assert.match(calls[1].rule,/失败说明事实校对/);assert.equal(calls[1].input.draft,reply);
+  assert.deepEqual(queued[0].segments,[{type:'text',data:{text:reply}}]);assert.equal(queued[0].c.mediaCaptionHandled,true);
+  assert.equal(task.noticeDeliveryId,'queued');assert.equal(task.failureContextPending,true);
  }
 });
 test('media failure explanation does not leak into a replaced conversation',async()=>{
- let scope='old',sent=0;const deps={explainFailure,failureFacts,featureState:{generation:0},conversationScope:()=>scope,activePersona:()=>({}),calendarSafeText:String,personaPromptText:()=>'',auditById:()=>({}),operationContext:()=>[],askModel:async()=>{scope='new';return '失败说明';},effectiveModel:()=>({}),stopped:false,accountPaused:false,queueOutgoing:()=>{sent++;}};
+ let scope='old',sent=0;const deps={explainFailure,failureFacts,recipientIdentity,settings:{},featureState:{generation:0},conversationScope:()=>scope,activePersona:()=>({}),calendarSafeText:String,personaPromptText:()=>'',auditById:()=>({}),operationContext:()=>[],askModel:async()=>{scope='new';return '失败说明';},effectiveModel:()=>({}),stopped:false,accountPaused:false,queueOutgoing:()=>{sent++;}};
  await extract('explainMediaFailure',deps)({key:'group:123'},{error:'failed'});assert.equal(sent,0);
+});
+
+test('a known QQ result arriving during an unknown-result notice suppresses the stale notice',async()=>{
+  const task={kind:'image',status:'unknown',failureContextPending:true};
+  let queued=0;
+  const deps={explainFailure,failureFacts,recipientIdentity,settings:{},featureState:{},conversationScope:()=> 'same',activePersona:()=>({}),calendarSafeText:String,personaPromptText:()=>'',auditById:()=>({}),operationContext:()=>[],askModel:async()=>{task.status='sent';return JSON.stringify({stage:'unknown',text:'还在等结果。'});},effectiveModel:()=>({}),stopped:false,accountPaused:false,queueOutgoing:()=>{queued++;},saveFeatures:()=>{}};
+  await extract('explainMediaFailure',deps)({key:'private:123'},task);
+  assert.equal(queued,0);
+});
+
+test('a failure notice started for the owner cannot reach the same account after it is unbound',async()=>{
+ const task={kind:'image',status:'unknown'},settings={owners:['12345']};
+ let calls=0,queued=0;
+ const deps={explainFailure,failureFacts,recipientIdentity,settings,featureState:{},conversationScope:()=> 'same',activePersona:()=>({}),personaPromptText:()=>'',auditById:()=>({}),operationContext:()=>[],
+  askModel:async()=>{calls++;settings.owners=[];return JSON.stringify({stage:'unknown',text:'还在等结果。'});},
+  effectiveModel:()=>({}),stopped:false,accountPaused:false,queueOutgoing:()=>{queued++;},saveFeatures:()=>{}};
+ await extract('explainMediaFailure',deps)({key:'private:12345'},task);
+ assert.equal(calls,1);assert.equal(queued,0);
 });

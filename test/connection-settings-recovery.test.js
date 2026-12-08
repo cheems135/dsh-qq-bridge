@@ -6,6 +6,7 @@ const source = readFileSync(new URL('../index.js', import.meta.url), 'utf8');
 const settingsStart = source.indexOf("              if (Array.isArray(patch.accounts))");
 const settingsEnd = source.indexOf("              if (Array.isArray(patch.groups))", settingsStart);
 assert.ok(settingsStart > 0 && settingsEnd > settingsStart);
+const activate = source.match(/^  function activateConnectionProfile\([^]*?^  \}/m)[0];
 
 function settingsFixture({ paused = false, loggedOut = false } = {}) {
   const initial = { id: 'first', name: '当前', wsUrl: 'ws://localhost:3001', token: 'fixture' };
@@ -16,13 +17,17 @@ function settingsFixture({ paused = false, loggedOut = false } = {}) {
   const events = [];
   const deps = {
     state, settings, cfg, featureState: {}, cancelFeatureWork() {}, invalidateChat() {},
+    flushGroupCalendar: () => events.push('calendar:' + settings.activeAccountId),
+    flushGroupLearning: () => events.push('learning:' + settings.activeAccountId),
+    groupLearningBuffers: new Map(), videoCardContexts: new Map(),
     memoryHub: null, personaGrowth: null, learningMemory: null, lifeMemory: null, expressionLearning: null,
     loginHold: (_state, id) => id === other.id, saveState: () => events.push('save'),
     socket: { close: () => events.push('close') }, connectSocket: () => events.push('connect'),
     refreshInitiativeTimers() {}, log() {}, paused,
+    deviceSync: null, bridgeQQReady: () => true, rememberConversationSummary() {}, clearTimeout() {},
   };
   const assemble = Function(...Object.keys(deps),
-    'let accountPaused = paused, lastSelfId = "known"; return patch => {' +
+    'let accountPaused = paused, lastSelfId = "known", reconnectTimer = null;' + activate + 'return patch => {' +
     source.slice(settingsStart, settingsEnd) +
     ';return {accountPaused,lastSelfId};}');
   return { apply: assemble(...Object.values(deps)), cfg, settings, state, events, initial, other };
@@ -54,6 +59,7 @@ test('switching profiles still honors the destination account hold', () => {
   const f = settingsFixture();
   assert.equal(f.apply({ activeAccountId: f.other.id }).accountPaused, true);
   assert.equal(f.cfg.wsUrl, f.other.wsUrl);
+  assert.deepEqual(f.events.slice(0, 2), ['calendar:first', 'learning:first']);
   assert.ok(!f.events.includes('connect'));
   assert.equal(f.apply({ activeAccountId: f.initial.id }).accountPaused, false);
   assert.equal(f.events.filter(x => x === 'connect').length, 1);

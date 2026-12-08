@@ -7,6 +7,7 @@ import {existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync} from 'no
 import {extname, isAbsolute, join, resolve} from 'node:path';
 import {applyLocalGpuPolicy} from './local-gpu-policy.js';
 import {applyWorkflowParameters,describeWorkflowParameters,validateParameterOverrides} from './workflow-parameters.js';
+import {activeLoraTriggerWords,applyWorkflowLoras} from './workflow-loras.js';
 import {imageDimensions} from './image-api-contract.js';
 import {appendWorkflowTriggerWords,prepareMediaWorkflow} from './local-workflow-mode.js';
 import {readComfyContext} from './local-context.js';
@@ -393,7 +394,7 @@ export function createComfyRuntime({getConfig, root, fetchImpl = fetch} = {}) {
       let imageName = '';
       if (args.image) imageName = await uploadImage(c.baseUrl, String(args.image), fetchImpl, signal);
       if (imageName) setField(workflow, spec.inputs, 'image', imageName);
-      if(spec.output?.kind==='video'&&String(args.prompt||'').trim())args={...args,prompt:appendWorkflowTriggerWords(args.prompt,spec.triggerWords)};
+      if(spec.output?.kind==='video'&&String(args.prompt||'').trim())args={...args,prompt:appendWorkflowTriggerWords(args.prompt,[spec.triggerWords,activeLoraTriggerWords(spec)].filter(Boolean).join('\n'))};
       for (const key of ['text', 'history', 'system', 'requestId', 'temperature', 'maxTokens', 'seed', 'prompt', 'negativePrompt']) {
         let value = args[key];
         if (key === 'history' && value !== undefined) value = typeof value === 'string' ? value : JSON.stringify(value || []);
@@ -401,6 +402,7 @@ export function createComfyRuntime({getConfig, root, fetchImpl = fetch} = {}) {
       }
       for (const [key, value] of Object.entries(args.params || {})) setField(workflow, spec.inputs, key, value);
       applyWorkflowParameters(workflow,spec);
+      applyWorkflowLoras(workflow,spec);
       if(spec.output?.kind==='image'&&(args.aspectRatio||args.size)){
         const info=await callJson(c.baseUrl,'/object_info',{},signal);
         const description=describeWorkflowParameters(workflow,info,spec);

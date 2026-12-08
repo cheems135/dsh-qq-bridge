@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createLocalToolBroker,runWithHostTools} from '../local-tool-broker.js';
 import {createLocalModelServer} from '../local-model-server.mjs';
+import {requestLocalJson} from '../local-transport.js';
+import {listenLocalServer} from './local-server-listen.js';
 
 const definition={name:'bridge_read',description:'读取',parameters:{type:'object',properties:{url:{type:'string'}},required:['url'],additionalProperties:false}};
 test('broker isolates sessions, correlates one result, and rejects replay',async()=>{
@@ -52,4 +54,26 @@ test('actual local screenshot bytes are analyzed by the local vision runtime and
     const response=await runWithHostTools({baseUrl:'http://127.0.0.1:'+gateway.server.address().port,messages:[{role:'user',content:'看一下截图'}],tools:{bridge_read:{...definition,execute:async()=>({ok:true,localObservations:[{url:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8RIAAAAASUVORK5CYII='}]})}}});
     assert.equal(captions,1);assert.equal(response.body.receipts[0].data.observations[0].text,'实际画面里有一个蓝色按钮。');assert.doesNotMatch(JSON.stringify(response.body.receipts),/base64|iVBOR/);
   }finally{gateway.server.closeAllConnections();await gateway.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('the real gateway runs a JSON commitment tool turn through the text-only model endpoint',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'commitment-text-integration-')),file=join(dir,'config.json');
+ writeFileSync(file,JSON.stringify({voiceEnabled:false,mediaDir:join(dir,'media')}));
+ const source=readFileSync(new URL('../index.js',import.meta.url),'utf8');
+ const modelSource=source.slice(source.indexOf('  function localTextToolModel('),source.indexOf('  async function startLocalAutonomousTurn('));
+ const localTextToolModel=new Function('requestLocalJson',modelSource+'return localTextToolModel;')(requestLocalJson);
+ let executions=0;
+ const gateway=createLocalModelServer({configFile:file,env:{LOCAL_AI_LOG_FILE:join(dir,'gateway.log')},logger:()=>{},runtime:{status:async()=>({reachable:true})},model:async({messages,tools})=>{
+  assert.deepEqual(tools,[]);
+  if(executions)return {content:'约定已经登记。'};
+  assert.match(messages[0].content,/bridge_tools/);
+  return {content:JSON.stringify({action:'bridge_commitment',arguments:{action:'plan',goal:'稍后整理资料'}})};
+ }});
+ const baseUrl=await listenLocalServer(gateway);
+ try{
+  const tools={...localTextToolModel(baseUrl),bridge_tools:{description:'用bridge_commitment登记约定',parameters:{type:'object',properties:{action:{type:'string'},name:{type:'string'},arguments:{type:'object',additionalProperties:true}},required:['action','name','arguments'],additionalProperties:false},execute:async args=>{assert.deepEqual(args,{action:'call',name:'bridge_commitment',arguments:{action:'plan',goal:'稍后整理资料'}});executions++;return {ok:true,job:{id:'saved'}};}}};
+  const response=await runWithHostTools({baseUrl,messages:[{role:'user',content:'先约好稍后整理资料'}],turnContext:{toolsEnabled:true,features:{pending:1}},tools});
+  assert.equal(response.body.text,'约定已经登记。');
+  assert.equal(response.body.receipts[0].data.job.id,'saved');assert.equal(executions,1);
+ }finally{gateway.server.closeAllConnections();await gateway.close();rmSync(dir,{recursive:true,force:true});}
 });

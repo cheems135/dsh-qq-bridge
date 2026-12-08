@@ -1,7 +1,8 @@
+import {runWithHostTools} from '../local-tool-broker.js';
+import {buildPromptContext} from '../local-config.js';
+import {optimizeLocalContext} from '../local-context.js';
+import {requestedAudioDelivery} from '../audio-delivery.js';
 import {memeLexiconHint} from '../meme-lexicon.js';
-import {appendDialogueAttention} from '../dialogue-only.js';
-import {createResidenceFeedback} from '../residence-feedback.js';
-const quietResidence=createResidenceFeedback({readJson:()=>null});
 import {dialogueRuntimeFacts} from '../dialogue-runtime-facts.js';
 import {initiativeConversation,recentOperationContext} from '../operation-context.js';
 import {interestHint} from '../website-reading.js';
@@ -10,7 +11,7 @@ import {BRIEF_RULES} from '../prompt-budget.js';
 import {qqHumanWords} from '../qq-poke.js';
 import {isStickerReactionPart} from '../bridge-features.js';
 import {isShortAcknowledgement,isShortClarification} from '../background-cost-policy.js';
-import {recentReplyAnchor,replyAnchorHint} from '../operation-context.js';
+import {recentReplyAnchor,replyAnchorHint,recentSharedTurnHint} from '../operation-context.js';
 import {qqTaskEvidence} from '../qq-task-evidence.js';
 import {conversationExecutionGrounding} from '../initiative-grounding.js';
 import {foldAuxiliaryUsage} from '../usage-accounting.js';
@@ -24,8 +25,10 @@ import {personaStateId,sharedPersonaOutfit,personaStateHint,alignOutfitReply} fr
 import {calendarNow} from '../life-memory.js';
 import {localDailyDiaryInput} from '../daily-journal.js';
 import {createLocalInitiative} from '../local-initiative.js';
-import {speakerIdentity} from '../contact-policy.js';
-import {groupTurnHint,IMAGE_CONVERSATION_HINT,silentConversationReply} from '../group-conversation.js';
+import {recipientIdentity,speakerIdentity} from '../contact-policy.js';
+import {createLocalModelServer} from '../local-model-server.mjs';
+import {listenLocalServer} from './local-server-listen.js';
+import {GROUP_REPLY_RULES,IMAGE_CONVERSATION_HINT,silentConversationReply} from '../group-conversation.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -41,7 +44,9 @@ import {prepareLocalReply} from '../local-repetition.js';
 import {naturalBubbleParts,stickerMessageGroups,stickerReplyText,stickerAuthorshipReply} from '../chat-bubbles.js';
 import {markSubmissionStarted} from '../qq-turn-context.js';
 import {dialogueHistoryRows,dialogueHistoryText} from '../qq-history-context.js';
-import {personaDecisionPrompt,naturalPersonaText} from '../dialogue-persona.js';
+import {messageKey} from '../message-history.js';
+import {personaDecisionPrompt,naturalPersonaText,toolActorIsOwner} from '../dialogue-persona.js';
+import {COMMITMENT_REQUEST,LOCAL_COMMITMENT_RULE} from '../commitments.js';
 import {localImageRequest,mediaIntentHint,requestsDifferentCover,requestsSinging,selectMediaIntent} from '../media-intent.js';
 import {isRunningHubCover} from '../runninghub-audio.js';
 import {removeStreamedPrefix} from '../local-fast-chat.js';
@@ -69,20 +74,20 @@ assert.ok(localSource.length>1000&&inboundSource.length>1000);
 
 function setup(){
   const queued=[],logged=[],calls=[],issues=[];
-  const sandbox={interactionFor:()=>null,interactionBundlePrompt:()=>'',persistInteractionFacts:()=>{},observeAgency:()=>{},interactionHint:()=>'',interactionContext:()=>'',retainInteraction:()=>false,admitPrivateInterest:async()=>({ok:false}),wallet:null,localAudioWorkflows:null,musicContextByChat:new Map(),prepareMusicEvidence:async()=>{},hasHearingEvidence,dialogueReceiptHint,recordsAllowed:()=>true,qqHumanWords,isShortAcknowledgement,recentReplyAnchor,replyAnchorHint,requestsSinging,voiceHearingEvidence:new WeakMap(),consumeMoodHint,hearingContext:e=>JSON.stringify(e),stickerAvailabilityHint:()=>'',sleepAwarenessHint:()=>'',burstSegments:text=>[{type:'text',data:{text}}],initiativeEventFor:()=>null,receiveQqFilePayload:p=>p,socialReplyForChat:async value=>value,assertScheduleReading:()=>{},isDesktop:true,qqTaskEvidence,effectiveGroups:()=>[],groupReplyBinding,groupReplyContext,groupAddressConflict,repairGroupIdentityReply,groupStopped:()=>false,auditById:id=>sandbox.featureState.audits.find(a=>a.id===id),markReplyDelivery:()=>{},currentScheduleScope:()=>null,runScheduledTool:(_key,_name,_args,execute)=>execute(),setTimeout,clearTimeout,promptPreferences:{snapshot:()=>({values:defaultPromptPreferences()})},promptPreferenceRule,lifeExecution:null,calendarMeta:()=>({}),CONTEXT_RULES,CORE_CONTEXT_RULES,contextTopicsFor,nonpaymentOpen,createLocalInitiative,localDailyDiaryInput,serviceMediaScope:new AsyncLocalStorage(),localQqTools:()=>({}),personaStateId,sharedPersonaOutfit,personaStateHint,alignOutfitReply,calendarNow,isLoopbackUrl:()=>true,resolveLocalPhotoSubject,applyLocalPortraitPlan,localMediaPlanningCandidate,pauseLocalGroupWindow:()=>()=>{},resolveLocalMediaTask,unresolvedLocalReceipts,invocationScope:(chat,auditId)=>({accountId:sandbox.settings.activeAccountId,personaId:sandbox.persona.id,chat,auditId}),reportBridgeIssue:(event,scope)=>issues.push({...event,...scope}),localRequirements,chooseLocalRoute,waitForLocalRoute,localImageRequest,removeStreamedPrefix,localIssueReply,fallbackWaitNotice,personaWaitStyle,cleanWaitNotice,Buffer,AbortController,AbortSignal,Date,console,randomUUID,pathToFileURL,cleanLocalReply,cleanGeneratedReplyDividers,prepareLocalReply,localSharedContext,localAnalysisInput,moodDelivery,shouldJudgeMood,applyMood,
-    BRIEF_RULES,conversationTimingHint,foldAuxiliaryUsage,usage:{},invocationCost:()=>0,saveUsage:()=>{},naturalBubbleParts,stickerMessageGroups,personaDecisionPrompt,naturalPersonaText,markSubmissionStarted,dialogueHistoryRows,dialogueHistoryText,
+  const sandbox={companionSettings:()=>sandbox.settings.companion||{},interactionFor:()=>null,interactionBundlePrompt:()=>'',persistInteractionFacts:()=>{},observeAgency:()=>{},interactionHint:()=>'',interactionContext:()=>'',retainInteraction:()=>false,admitPrivateInterest:async()=>({ok:false}),wallet:null,localAudioWorkflows:null,musicContextByChat:new Map(),prepareMusicEvidence:async()=>{},hasHearingEvidence,dialogueReceiptHint,recordsAllowed:()=>true,qqHumanWords,isShortAcknowledgement,recentReplyAnchor,replyAnchorHint,requestedAudioDelivery,requestsSinging,voiceHearingEvidence:new WeakMap(),consumeMoodHint,hearingContext:e=>JSON.stringify(e),stickerAvailabilityHint:()=>'',sleepAwarenessHint:()=>'',burstSegments:text=>[{type:'text',data:{text}}],initiativeEventFor:()=>null,receiveQqFilePayload:p=>p,socialReplyForChat:async value=>value,assertScheduleReading:()=>{},isDesktop:true,qqTaskEvidence,effectiveGroups:()=>[],groupReplyBinding,groupReplyContext,groupAddressConflict,repairGroupIdentityReply,groupStopped:()=>false,auditById:id=>sandbox.featureState.audits.find(a=>a.id===id),markReplyDelivery:()=>{},currentScheduleScope:()=>null,runScheduledTool:(_key,_name,_args,execute)=>execute(),setTimeout,clearTimeout,promptPreferences:{snapshot:()=>({values:defaultPromptPreferences()})},promptPreferenceRule,lifeExecution:null,calendarMeta:()=>({}),CONTEXT_RULES,CORE_CONTEXT_RULES,contextTopicsFor,nonpaymentOpen,createLocalInitiative,localDailyDiaryInput,serviceMediaScope:new AsyncLocalStorage(),localQqTools:()=>({}),personaStateId,sharedPersonaOutfit,personaStateHint,alignOutfitReply,calendarNow,isLoopbackUrl:()=>true,resolveLocalPhotoSubject,applyLocalPortraitPlan,localMediaPlanningCandidate,pauseLocalGroupWindow:()=>()=>{},resolveLocalMediaTask,unresolvedLocalReceipts,invocationScope:(chat,auditId)=>({accountId:sandbox.settings.activeAccountId,personaId:sandbox.persona.id,chat,auditId}),reportBridgeIssue:(event,scope)=>issues.push({...event,...scope}),localRequirements,chooseLocalRoute,waitForLocalRoute,localImageRequest,removeStreamedPrefix,localIssueReply,fallbackWaitNotice,personaWaitStyle,cleanWaitNotice,Buffer,AbortController,AbortSignal,Date,console,randomUUID,pathToFileURL,cleanLocalReply,cleanGeneratedReplyDividers,prepareLocalReply,localSharedContext,localAnalysisInput,moodDelivery,shouldJudgeMood,applyMood,
+    BRIEF_RULES,GROUP_REPLY_RULES,conversationTimingHint,foldAuxiliaryUsage,usage:{},invocationCost:()=>0,saveUsage:()=>{},naturalBubbleParts,stickerMessageGroups,personaDecisionPrompt,naturalPersonaText,toolActorIsOwner,COMMITMENT_REQUEST,LOCAL_COMMITMENT_RULE,markSubmissionStarted,dialogueHistoryRows,dialogueHistoryText,recentSharedTurnHint,
     reviewImageForQQ:async()=>({status:'passed'}),
     settings:{activeAccountId:'a',presetPrompts:{p:'角色设定'},personae:[],basePersona:'完整系统提示词',memory:{enabled:false},localChat:{enabled:true,baseUrl:'http://127.0.0.1:8777'},owners:['12345'],reliability:{}},
     persona:{id:'p',name:'测试角色',preset:'whale'},version:'v1',featureState:{floors:{},inbox:[],outbox:[],audits:[]},memories:{},messages:[],memoryHub:null,localTurns:new Map(),stopped:false,accountPaused:false,
     state:{chats:{}},ctx:{get:()=>undefined,effect:()=>{},sessionController:{cancel:()=>{}}},
     soul:{mood:moodState()},soulFor:()=>sandbox.soul,currentPersonaMood:()=>sandbox.soul.mood,
-    enrichConversation:()=>{},prepareCalendarContext:async()=>{},appendDialogueAttention,imageTurnHint:()=>'',isSoloStickerTurn:()=>false,isStickerReactionPart,
+    enrichConversation:()=>{},claimIncomingDirective:()=>null,prepareCalendarContext:async()=>{},imageTurnHint:()=>'',isSoloStickerTurn:()=>false,isStickerReactionPart,
     segmentsOf:parts=>Array.isArray(parts)?parts:[],transcribeRecord:async()=>'',
     auditForTurn:()=>{const audit={id:randomUUID(),accountId:'a',persona:'p'};sandbox.featureState.audits||=[];sandbox.featureState.audits.push(audit);return audit;},auditAnswerCap:()=>20000,
-    extractExpressionTag:text=>({text,emotion:''}),publishCompanionReaction:()=>{},reflectOnTurn:async()=>{},
+    extractExpressionTag:text=>({text,emotion:''}),reflectOnTurn:async()=>{},
     learningMemory:null,memeStudy:null,expressionLearning:null,learningMeta:key=>({key,accountId:sandbox.settings.activeAccountId,personaId:sandbox.persona.id}),
     activePersona:()=>sandbox.persona,photoPromptPlan:text=>({prompt:text,humanRequest:text}),personaContextIdentity:()=>sandbox.version,effectiveModel:()=> 'api-model',
-    textHash:v=>createHash('sha256').update(v).digest('hex'),
+    textHash:v=>createHash('sha256').update(v).digest('hex'),groupDisplayName:(card,nick)=>String(nick||card||'群友'),
     diagnosticFailure,log:()=>{},readPresetPrompt:()=>'',logMessage:row=>{logged.push(row);sandbox.messages.push(row);},
     queueOutgoing:(chat,segments)=>{queued.push({chat,segments});return 'queued';},validateLocalAttachment,localReplyDelay:()=>0,localErrorDetail:error=>error.message,
     sleepingPayload:()=>false,incomingAllowed:()=>true,saveState:()=>{},saveFeatures:()=>{},
@@ -91,8 +96,13 @@ function setup(){
     handlePayloadCore:()=>{throw Error('unexpected cloud path');},
   };
   sandbox.requestLocalJson=async(url,options)=>{if(url.endsWith('/v1/local/priority'))return {ok:true,status:200,body:{ok:true}};const response=await sandbox.fetch(url,{...options,body:JSON.stringify(options.body)});return {ok:response.ok,status:response.status,body:await response.json()};};
-  sandbox.invocationJournal=createInvocationJournal({getRows:()=>sandbox.featureState.invocations||[],setRows:rows=>sandbox.featureState.invocations=rows});sandbox.resourceFileEvidence=resourceFileEvidence;sandbox.residenceParts=(chat,options)=>quietResidence.parts({accountId:"a",personaId:"p",key:chat.key},options);
+  sandbox.invocationJournal=createInvocationJournal({getRows:()=>sandbox.featureState.invocations||[],setRows:rows=>sandbox.featureState.invocations=rows});sandbox.resourceFileEvidence=resourceFileEvidence;
+  sandbox.bridgeWebServer=()=>sandbox.ctx.get('webServer');
   vm.createContext(sandbox);
+  Object.assign(sandbox,{messageKey,recordsStored:()=>true,messageHistory:{priorDialogue:()=>[]}});
+  vm.runInContext(source.slice(source.indexOf('  function personaDialogueLedger('),source.indexOf('  function logMessage(')),sandbox);
+  sandbox.workshopLocalImagePlan=async plan=>plan;
+  sandbox.recipientIdentity=recipientIdentity;
   sandbox.interestHint=interestHint;
   sandbox.websiteReader=null;
   vm.runInContext(source.slice(source.indexOf('  function privateReadingInterest('),source.indexOf('  function initiativeEventFor(')),sandbox);
@@ -140,12 +150,69 @@ test('actual bridge function preserves account/persona/chat scope and current in
   assert.ok(h.queued[0].chat.deliveryKey);
 });
 
+test('local model remembers only the same persona and exact QQ peer while media and current message IDs remain account-bound',async()=>{
+  const h=setup(),time=Date.now()-3000;
+  h.sandbox.settings.memory.enabled=true;
+  h.sandbox.settings.accounts=[{id:'a'},{id:'b'}];
+  const row={chat:h.chat.key,accountId:'b',personaId:'p',time,dir:'in',messageId:'27',text:'先前聊过花窗'};
+  h.sandbox.messages.push(row,{...row,personaId:'q',text:'别的人设'},
+    {...row,chat:'group:12345',text:'同号码群聊'},{...row,chat:'private:23456',text:'另一个人'},
+    {...row,accountId:undefined,text:'来源不明'},{...row,dir:'out',delivery:'failed',text:'失败旧发送'});
+  await h.handleLocalChatTurn(h.chat,'换个位置接着聊',false,{message_id:27});
+  const request=h.calls[0].body;
+  assert.ok(request.messages.some(r=>String(r.content).includes('【先前账号的聊天记录，仅作回忆】先前聊过花窗')));
+  assert.doesNotMatch(JSON.stringify(request.messages),/别的人设|同号码群聊|另一个人|来源不明|失败旧发送/);
+  assert.doesNotMatch(JSON.stringify(request.turnContext.mediaHistory),/先前聊过花窗/);
+});
+
+for(const fastDialogue of [true,false])test('private QQ host and local model retain only the bound recipient, fast='+fastDialogue,async()=>{
+ const directory=mkdtempSync(join(process.env.TEMP||process.cwd(),'local-recipient-'));
+ const configFile=join(directory,'config.json'),modelCalls=[];
+ let simulateOverflow=false;
+ writeFileSync(configFile,JSON.stringify({backend:'comfyui',chatWorkflow:'chat-4b',voiceEnabled:false,fastDialogue,dialoguePriority:'speed'}));
+ const service=createLocalModelServer({configFile,env:{LOCAL_AI_WORK_DIR:directory,LOCAL_AI_LOG_FILE:join(directory,'log')},
+  logger:()=>{},runtime:{status:async()=>({reachable:true}),release:async()=>({freed:true}),run:async(kind,args)=>{
+   assert.equal(kind,'chat');modelCalls.push(args);
+   if(simulateOverflow){simulateOverflow=false;throw Error('maximum context length is 2500');}
+   return {text:'那个杯子我挺喜欢的。'};
+  }},fetchImpl:async()=>Response.json({queue_running:[],queue_pending:[]})});
+ try{
+  const base=await listenLocalServer(service);
+  const notes={'12345':'纸飞机','67890':'玻璃珠'};
+  for(const [id,other] of [['12345','67890'],['67890','12345']]){
+   const h=setup(),chat={...h.chat,key:'private:'+id,chatId:id,userId:id,isOwner:id==='12345'};
+   h.sandbox.settings.userNotes=notes;
+   h.sandbox.settings.presetPrompts.p='我喜欢有缺口的杯子。'+'一段很长的旧设定。'.repeat(900);
+   const words='新杯子到了，这个丑粉色我是真服。';
+   await h.handleLocalChatTurn(chat,words,false,{message_id:32,user_id:id});
+   const posted=h.calls[0].body,expected=recipientIdentity(chat.key,h.sandbox.settings);
+   const before=modelCalls.length;
+   const retry=!fastDialogue&&!chat.isOwner;
+   simulateOverflow=retry;
+   const response=await fetch(base+'/v1/local/turn',{method:'POST',body:JSON.stringify({...posted,stream:false})});
+   const reply=await response.json();
+   assert.equal(response.status,200,JSON.stringify(reply));assert.equal(modelCalls.length,before+(retry?2:1));
+   assert.equal(posted.messages.filter(row=>row.role==='system'&&row.content===expected).length,1);
+   assert.ok(expected.includes(notes[id]));
+   assert.equal(reply.context.personaCompacted,true);
+   if(retry)assert.equal(reply.context.reset,true);
+   for(const call of modelCalls.slice(before)){
+    assert.equal(call.fastDialogue,fastDialogue);assert.equal(call.text,words);
+    assert.equal(call.system.split(expected).length-1,1);
+    assert.doesNotMatch(call.system,new RegExp(other+'|'+notes[other]));
+   }
+  }
+ }finally{
+  service.server.closeAllConnections();await service.close();rmSync(directory,{recursive:true,force:true});
+ }
+});
+
 test('local chat keeps active growth in the prompt with a manually edited role card',async()=>{
  const h=setup(),growth='最近几天喜欢翻纸质漫画。';
  h.sandbox.persona.growthHint=growth;
  await h.handleLocalChatTurn(h.chat,'你最近喜欢些什么',false,{message_id:591});
  const system=h.calls[0].body.messages.filter(row=>row.role==='system').map(row=>row.content).join('\n');
- assert.ok(system.includes('完整系统提示词'));
+ assert.equal(system.includes('完整系统提示词'),false);
  assert.ok(system.includes('角色设定'));
  assert.equal(system.split(growth).length,2);
 });
@@ -179,7 +246,7 @@ test('actual local short clarification keeps its last delivered line on the dial
 
 test('actual private and group bridge turns share only current outfit and preserve the same color',async()=>{
  const h=setup(),time=Date.now()-1000;
- Object.assign(h.sandbox,{speakerIdentity,groupTurnHint,groupTranscriptLines:()=>''});
+ Object.assign(h.sandbox,{speakerIdentity,groupTranscriptLines:()=>''});
  h.sandbox.messages.push({chat:h.chat.key,accountId:'a',personaId:'p',time,dir:'in',text:'你衣服什么颜色？'},{chat:h.chat.key,accountId:'a',personaId:'p',time:time+1,dir:'out',delivery:'sent',text:'白色呀。'});
  h.sandbox.fetch=async(url,options)=>{h.calls.push({url,options,body:JSON.parse(options.body)});return Response.json({text:'蓝色的衣服呀。',attachments:[],receipts:[]});};
  const group={...h.chat,key:'group:67890',kind:'group',isOwner:false,chatId:'67890'};
@@ -247,7 +314,7 @@ test('an incoming QQ priority reservation cancels a queued local initiative but 
 test('actual QQ turns apply a later wardrobe schedule to both prompt state and corrected output',async()=>{
  const h=setup(),s=h.sandbox,day=calendarNow(Date.now(),'Asia/Shanghai').day;
  let scene={date:day,phase:'morning',start:'09:00',outfit:'白色衬衫'};
- s.lifeMemory={lifeScene:()=>scene};s.calendarRole=()=>({meta:{}});s.speakerIdentity=()=> '当前群友';s.groupTurnHint=()=>'';s.groupTranscriptLines=()=>'';
+ s.lifeMemory={lifeScene:()=>scene};s.calendarRole=()=>({meta:{}});s.speakerIdentity=()=> '当前群友';s.groupTranscriptLines=()=>'';
  s.fetch=async(url,options)=>{h.calls.push({url,body:JSON.parse(options.body)});return Response.json({text:'我的衣服是粉色的，旁边是蓝色窗帘。',attachments:[],receipts:[]});};
  await h.handleLocalChatTurn(h.chat,'你衣服什么颜色？',false,{message_id:751});assert.match(h.queued.at(-1).segments[0].data.text,/白色/);
  scene={...scene,phase:'afternoon',start:'14:00',outfit:'黑色卫衣'};
@@ -263,25 +330,30 @@ test('actual QQ routing resolves a media followup before capability admission an
 });
 
 test('allowed group messages use the local gateway, retain speaker identity and never bind owner tools',async()=>{
- const h=setup();h.sandbox.speakerIdentity=()=> '当前说话者：测试成员';h.sandbox.groupTurnHint=()=>'';h.sandbox.groupTranscriptLines=()=> '测试群聊背景';h.sandbox.agencyTools={localTools:()=>{throw Error('group cannot bind owner device tools');}};
- const chat={...h.chat,key:'group:test',kind:'group',isOwner:false};
+ const h=setup();h.sandbox.speakerIdentity=()=> '当前说话者：测试成员';h.sandbox.groupTranscriptLines=()=> '测试群聊背景';h.sandbox.agencyTools={localTools:()=>{throw Error('group cannot bind owner device tools');}};
+ const chat={...h.chat,key:'group:test',kind:'group',isOwner:false,groupPlan:{respond:true,images:'none',depth:'brief',reason:'preliminary-style-marker'}};
  await h.routeLocalTurn(chat,'你好',false,{message_id:500,user_id:'test-member'});
  assert.equal(h.calls.length,1);assert.equal(h.queued.length,1);assert.ok(h.calls[0].body.messages.some(m=>m.content.includes('当前说话者：测试成员')));assert.equal(h.logged[0].chat,'group:test');
+ const system=h.calls[0].body.messages.filter(m=>m.role==='system').map(m=>m.content).join('\n');
+ assert.match(system,/\[skip\]/);
+ assert.ok(system.includes(GROUP_REPLY_RULES));
+ assert.doesNotMatch(system,/preliminary-style-marker|本轮群聊分寸|可以押个意外的韵|明确提问、求助、任务或邀请要接住|明确问题、求助和邀请要接住/);
 });
 
 test('actual local group routing pauses the activation clock across capability checks and generation, then resumes once',async()=>{
  const h=setup(),s=h.sandbox;let time=0,respond,started;const ready=new Promise(r=>started=r),window=createLocalGroupWindow({now:()=>time});window.activate('scope');
- s.pauseLocalGroupWindow=()=>window.pause('scope');s.speakerIdentity=()=> '群友';s.groupTurnHint=()=>'';s.groupTranscriptLines=()=>'';
+ s.pauseLocalGroupWindow=()=>window.pause('scope');s.speakerIdentity=()=> '群友';s.groupTranscriptLines=()=>'';
  s.fetch=async()=>{started();return new Promise(r=>respond=r);};
  const pending=h.routeLocalTurn({...h.chat,key:'group:test',chatId:'test',kind:'group',isOwner:false},'你好',false,{message_id:409,user_id:'member'});await ready;
  time=300000;assert.equal(window.snapshot('scope').remainingMs,120000);assert.equal(window.snapshot('scope').paused,true);respond(Response.json({text:'你好呀。',attachments:[],receipts:[]}));await pending;
  assert.equal(window.snapshot('scope').paused,false);assert.equal(window.snapshot('scope').remainingMs,120000);time+=119999;assert.equal(window.active('scope'),true);time++;assert.equal(window.active('scope'),false);
 });
-test('unavailable local tools and media return an explanation without submitting an API turn',async()=>{
+test('an unavailable picture workflow reaches private text chat while restricted device tools stay gated',async()=>{
  const h=setup();const capabilities=await h.sandbox.getLocalCapabilities();capabilities.features.image={supported:false,reason:'尚未登记图片工作流'};h.sandbox.getLocalCapabilities=async()=>capabilities;
- assert.equal(await h.routeLocalTurn(h.chat,'生成一张图片',false,{message_id:501}),true);assert.equal(h.calls.length,0);assert.equal(h.queued.length,1);assert.match(h.issues[0].message,/尚未登记图片工作流/);
- assert.equal(await h.routeLocalTurn({...h.chat,isOwner:false},'搜索一下B站',false,{message_id:502}),true);assert.equal(h.calls.length,0);
- h.sandbox.settings.localChat.enabled=false;assert.equal(await h.routeLocalTurn(h.chat,'你好',false,{}),false);assert.equal(h.calls.length,0);
+ assert.equal(await h.routeLocalTurn(h.chat,'生成一张图片',false,{message_id:501}),true);assert.equal(h.calls.length,1);assert.equal(h.queued.length,1);
+ assert.deepEqual([...h.calls[0].body.turnContext.unavailableMedia],['image']);
+ assert.equal(await h.routeLocalTurn({...h.chat,isOwner:false},'搜索一下B站',false,{message_id:502}),true);assert.equal(h.calls.length,1);
+ h.sandbox.settings.localChat.enabled=false;assert.equal(await h.routeLocalTurn(h.chat,'你好',false,{}),false);assert.equal(h.calls.length,1);
 });
 test('stop during capability detection suppresses the pending conversation',async()=>{
  const h=setup();let resume;const capabilities=await h.sandbox.getLocalCapabilities();h.sandbox.getLocalCapabilities=()=>new Promise(resolve=>resume=resolve);
@@ -298,7 +370,7 @@ test('foreground admission waits silently below 180 seconds, then emits at most 
  s.getLocalCapabilities=async()=>{checks++;assert.equal(h.calls.length,0);return {...capabilities,busy:checks<=busyChecks};};
  s.waitForLocalRoute=options=>waitForLocalRoute({...options,now:()=>time,sleep:async ms=>time+=ms});
  await h.routeLocalTurn(h.chat,'今天有什么想聊的',false,{message_id:505});
- const notice=busyChecks>180;assert.equal(checks,busyChecks+1);assert.equal(h.calls.length,1);assert.equal(h.queued.length,notice?2:1);if(notice){assert.match(h.queued[0].chat.deliveryKey,/local:queue:/);assert.match(h.queued[0].segments[0].data.text,/任务/);}assert.equal(s.localTurns.size,0);assert.equal(s.featureState.localWaitNotices?.length||0,notice?1:0);
+ const notice=busyChecks>180;assert.equal(checks,busyChecks+1);assert.equal(h.calls.length,1);assert.equal(h.queued.length,notice?2:1);if(notice){assert.match(h.queued[0].chat.deliveryKey,/local:queue:/);assert.match(h.queued[0].segments[0].data.text,/这一轮还排在前面/);assert.match(h.queued[0].segments[0].data.text,/前面那件事做完才会轮到它/);assert.doesNotMatch(h.queued[0].segments[0].data.text,/能确认的是：|还没确认的是：/);}assert.equal(s.localTurns.size,0);assert.equal(s.featureState.localWaitNotices?.length||0,notice?1:0);
  }
 });
 
@@ -382,6 +454,37 @@ test('a partial media failure preserves the successful attachment and explains t
  try{const image=join(directory,'image.png');writeFileSync(image,Buffer.from('89504e470d0a1a0a','hex'));const h=setup();h.sandbox.fetch=async()=>Response.json({text:'语音合成失败',attachments:[{kind:'image',file:image}],receipts:[{tool:'image',ok:true},{tool:'speech',ok:false,error:'incomplete voice',invocationId:'speech-1'}]});await h.handleLocalChatTurn(h.chat,'画图并用语音介绍',false,{message_id:403});assert.equal(h.queued.length,2);assert.equal(h.queued[1].segments[0].type,'text');assert.equal(h.queued[0].segments[0].type,'image');assert.equal(h.issues.length,1);assert.equal(h.issues[0].id,'local:speech-1');}finally{rmSync(directory,{recursive:true,force:true});}
 });
 
+test('a reviewed caption about an alternative drawing reaches the private outbox without an invented attachment',async()=>{
+ const h=setup(),caption='我换了画笔，杯耳朵被我画好大。';
+ h.sandbox.fetch=async()=>Response.json({text:caption,failureExplained:true,attachments:[],receipts:[
+  {tool:'image',ok:false,error:'图片服务未受理',invocationId:'original-image'},
+  {tool:'bridge_tools',routedTool:'bridge_drawing',ok:true,data:{substantive:true,strokes:3}},
+ ]});
+ await h.handleLocalChatTurn(h.chat,'给我画一张马克杯。',false,{message_id:404});
+ assert.deepEqual(h.queued.flatMap(row=>row.segments).map(s=>[s.type,s.data.text]),[['text',caption]]);
+ assert.equal(h.issues.length,1);
+ assert.equal(h.issues[0].id,'local:original-image');
+ assert.equal(h.sandbox.featureState.audits.at(-1).status,'failed');
+});
+
+test('owner can reach the commitment tools when the local model lacks native tool calls',async()=>{
+ const h=setup(),caps=await h.sandbox.getLocalCapabilities();
+ caps.features.tools={supported:false};h.sandbox.getLocalCapabilities=async()=>caps;
+ h.sandbox.settings.agency={enabled:true};h.sandbox.featureState.revisions={};
+ h.sandbox.workspaceLeases={resolve:()=>null};
+ let bound;
+ h.sandbox.agencyTools={localTools:context=>{bound=context;return {bridge_tools:{execute:async()=>({ok:true})}};}};
+ h.sandbox.runWithHostTools=async input=>{
+  assert.deepEqual(Object.keys(input.tools).sort(),['bridge_model_complete','bridge_tools']);
+  assert.equal(input.turnContext.toolsEnabled,true);
+  assert.equal(bound.commitmentToolsOnly,true);
+  assert.equal(bound.capabilities.tools,false);
+  return {ok:true,status:200,body:{text:'我看看之前的约定。',attachments:[]}};
+ };
+ assert.equal(await h.routeLocalTurn(h.chat,'查看约定任务进度',false,{message_id:431,user_id:'12345'}),true);
+ assert.match(h.queued[0].segments[0].data.text,/之前的约定/);
+});
+
 test('owner local turn binds existing host tools to its exact account and persona turn',async()=>{
   const h=setup();let bound;
   h.sandbox.settings.agency={enabled:true};h.sandbox.featureState.revisions={};
@@ -448,20 +551,20 @@ test('real shared API enrichment stays on demand while mood feedback uses one lo
  Object.assign(s,{memeLexiconHint,interactionHint:()=>'',interactionFor:()=>null,retainInteraction:()=>false,dialogueRuntimeFacts,conversationStep,conversationHint,consumeMoodHint,commitmentContext:key=>({key}),commitmentLedger:{hint:()=>'',event:()=>{}},
   chats:new Map(),recordsAllowed:()=>true,conversationStates:()=>s.featureState.conversation||=( {} ),conversationScope:()=>JSON.stringify([s.settings.activeAccountId,s.persona.id]),
   companionSettings:()=>({expressionMode:'relaxed'}),operationContext:()=>[],operationText:(text,limit)=>String(text).slice(0,limit),personaMood:(_core,_meta,value)=>value,
-  hubMeta:key=>({key,accountId:s.settings.activeAccountId,personaId:s.persona.id}),calendarMeta:()=>({accountId:'a',personaId:'p'}),calendarRole:()=>({meta:{}}),insightHint:()=>'',sensationBlock:()=>'',
+  hubMeta:key=>({key,accountId:s.settings.activeAccountId,personaId:s.persona.id}),calendarMeta:()=>({accountId:'a',personaId:'p'}),calendarRole:()=>({meta:{}}),insightHint:()=>'',
   qqReadScope:key=>({key,accountId:s.settings.activeAccountId,personaId:s.persona.id,personaVersion:s.version}),groupStopped:()=>false,
   lifeExecution:{snapshot:()=>({jobs:[]}),question:()=>null},lifeMemory:null,observeSleepState:()=>({sleeping:false}),groupTaskContext:()=>null,featureProfile:()=>({notes:'熟悉的朋友'}),effectiveModel:()=> 'api-model',memoryFor:()=>({items:[]}),segmentsOf:value=>value||[],
   memoryHub:{recall:async(_meta,_text,options)=>{recalls++;assert.equal(options.expand,false);return {text:'来源1：喜欢画猫。',ids:['memory-1']};},desktop:()=> '【当前角色的常驻生活摘要，同一人设跨场合连续，私人细节不外传】'+JSON.stringify({relationship:'熟悉的朋友',unfinished:null,coreContinuity:[]})},
   learningMemory:{recall:()=>({text:'画猫先检查构图。',ids:['learn-1'],sources:[{id:'learn-1'}]}),recordUsage:(_meta,value)=>usage.push(['learning',value]),recordOutcome:(_meta,value)=>outcomes.push(['learning',value]),observe:(_meta,value)=>{observed.push(value);return {queued:true};},process:()=>{throw Error('no foreground learning inference');}},
   memeStudy:{blocked:()=>[],hint:()=>({text:'这是语境玩笑，认真求助时先回答问题。',ids:['meme-1']}),recordUsage:(_meta,value)=>usage.push(['meme',value]),recordOutcome:(_meta,value)=>outcomes.push(['meme',value])},
   expressionLearning:{hintDetailed:()=>({text:'【本轮表达参考，不是要背出来的台词】自然说话。',ids:['expr-1']}),observe:()=>{},recordUsage:(_meta,value)=>usage.push(['expression',value]),recordOutcome:(_meta,value)=>outcomes.push(['expression',value])},
-  auditById:id=>s.featureState.audits?.find(a=>a.id===id),updateCoreMood:()=>{},reactToAnalysis:()=>{},normalizeMoodIntensity:()=>.5,getLive2dGateway:()=>({publishMood:async()=>{},react:()=>{}}),askModel:async()=>{cloudCalls++;throw Error('must not call cloud');},
+  auditById:id=>s.featureState.audits?.find(a=>a.id===id),updateCoreMood:()=>{},askModel:async()=>{cloudCalls++;throw Error('must not call cloud');},
  });
  s.soul.mood=moodState({dims:{calm:3}});
  const enrich=source.slice(source.indexOf('  function enrichConversation('),source.indexOf('\n  let installedMediaRuntime='));
  const calendar=source.slice(source.indexOf('  function conversationActiveFor('),source.indexOf('\n  function calendarSnapshot('));
  const audit=source.slice(source.indexOf('  function auditForTurn('),source.indexOf('\n  function auditAnswerCap('));
- const reflect=source.slice(source.indexOf('  async function reflectOnTurn('),source.indexOf('\n  // Optional self-chosen expression marker'));
+ const reflect=source.slice(source.indexOf('  async function reflectOnTurn('),source.indexOf('\n  // Defensive stripper only:'));
  const reader=source.slice(source.indexOf('  function conversationContextStamp('),source.indexOf('  let contextToolRegistered='));
  Object.assign(s,{CONTEXT_TOPICS:(await import('../context-demand.js')).CONTEXT_TOPICS,
   serviceSourceOverview:(await import('../service-source-overview.js')).serviceSourceOverview,
@@ -598,23 +701,38 @@ test('a solo private sticker is a conversational reaction even without recent hi
   assert.equal(stickerReplyText(natural),natural);
   assert.equal(stickerReplyText('蓝外套加白头发，还单眼眨着比手指，这张是在说我吗'),'');
   assert.equal(stickerReplyText('举着个 YES，还戴墨镜装酷'),'');
-  assert.equal(stickerReplyText('这张笑得也太傻了，牙都露出来'),'');
-  assert.equal(stickerReplyText('这个大拇指……是夸我猜对了，还是笑我想太多啊'),'');
+  assert.equal(stickerReplyText('图中有个企鹅，戴着帽子。'),'');
+  // A single clause that only names the picture is a caption. The same visual
+  // word inside a reaction, or beside a second clause, is an answer.
+  assert.equal(stickerReplyText('这只猫戴着墨镜。'),'');
+  assert.equal(stickerReplyText('你发的这张图里的猫戴着墨镜'),'');
+  assert.equal(stickerReplyText('这只猫戴着墨镜也太帅了'),'这只猫戴着墨镜也太帅了');
+  assert.equal(stickerReplyText('这只猫戴着墨镜，明天你替我上班。'),'这只猫戴着墨镜，明天你替我上班。');
+  // Whatever follows the pictured attribute is the point of the sentence.
+  assert.equal(stickerReplyText('这只猫戴着墨镜去上班了。'),'这只猫戴着墨镜去上班了。');
+  assert.equal(stickerReplyText('这张脸顶着年度加班冠军。'),'这张脸顶着年度加班冠军。');
+  for (const joke of ['这个帽子我就戴一天，明天你替我上班。','这张脸简直是我看到账单的瞬间。','这张笑得也太傻了，牙都露出来','这只猫翻白眼，今晚的罐头宣布独立了。']) {
+    assert.equal(stickerReplyText(joke),joke);
+  }
+  const question='这个大拇指……是夸我猜对了，还是笑我想太多啊';
+  assert.equal(stickerReplyText(question),question);
 });
 
 test('actual local sticker turn buffers narration and only rewrites a discarded draft',async()=>{
-  for(const shouldRepair of [true,false]){
+  for(const [caption,shouldRepair] of [['这只企鹅吐着舌头，是不是替你说“别得意”',true],['这只猫戴着墨镜。',true],['这个帽子我就戴一天，明天你替我上班。',false]]){
     const h=setup();
-    const caption='这只企鹅吐着舌头，是不是替你说“别得意”';
-    const natural='还挺会逗我。好嘛，这局算你赢。';
+    const natural='这个帽子我就戴一天，明天你替我上班。';
     const stickerCode=source.slice(source.indexOf('  function isSoloStickerTurn('),source.indexOf('\n  function recentDialogueReplies('));
     const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
     let repairs=0;
     h.chat.incomingImageData=[{file:'qq-sticker'}];
-    Object.assign(h.sandbox,{stickerReplyText,silentConversationReply,IMAGE_CONVERSATION_HINT,operationContext:()=>[],personaPromptText:()=> '测试人设',readImageBytes:async()=>png,
+    const persona='测试人设'.repeat(300)+'手写末行';
+    Object.assign(h.sandbox,{stickerReplyText,silentConversationReply,IMAGE_CONVERSATION_HINT,operationContext:()=>[],personaPromptText:()=>persona,readImageBytes:async()=>png,
       askModel:async(system,input,_limit,_model,_timeout,_structured,signal)=>{
         repairs++;
         assert.match(system,/说自己的感受/);
+        assert.ok(system.includes(persona));
+        assert.ok(system.includes(recipientIdentity(h.chat.key,h.sandbox.settings)));
         assert.equal(JSON.parse(input).draft,caption);
         assert.equal(signal.aborted,false);
         return natural;
@@ -636,6 +754,24 @@ test('actual local sticker turn buffers narration and only rewrites a discarded 
   }
 });
 
+test('the API sticker path repairs a bare caption and keeps a reply that already reacts',async()=>{
+  const code=source.slice(source.indexOf('  async function refineStickerReply('),source.indexOf('  function recentDialogueReplies('));
+  const drafts=[];
+  const deps={stickerReplyText,silentConversationReply,STICKER_CONVERSATION_HINT:'【单发表情】说自己的感受',stickerSourceHint:()=>'',
+    captureReplyRecipient:()=>({recipient:'本人',current:()=>true}),personaPromptText:()=>'测试人设',activePersona:()=>({id:'p'}),
+    stickerMeaningHint:()=>'',recentStickerDialogue:()=>[],receivedStickerParts:()=>[],effectiveModel:()=>'mock',log:()=>{},
+    askModel:async(_system,input)=>{drafts.push(JSON.parse(input).draft);return '这张把我逗笑了。';}};
+  const refine=Function(...Object.keys(deps),code+'\nreturn refineStickerReply;')(...Object.values(deps));
+  const chat={key:'private:1'},audit={};
+  // A bare caption never reaches QQ as a bubble; it is replaced by a real reaction.
+  assert.equal(await refine(chat,audit,'这只猫戴着墨镜。'),'这张把我逗笑了。');
+  assert.deepEqual(drafts,['这只猫戴着墨镜。']);
+  // A reply that already reacts is delivered unchanged, without a repair call.
+  assert.equal(await refine(chat,audit,'这只猫戴着墨镜去上班了。'),'这只猫戴着墨镜去上班了。');
+  assert.equal(drafts.length,1);
+  assert.equal(await refine(chat,audit,''),'[skip]');
+});
+
 test('actual local text followup filters an unsupported sticker author before any bubble is sent',async()=>{
   const h=setup(),words='这个真有意思';
   const bad='爸爸你画姿势都这么夸张的。',good='这梗我刚才没接住。';
@@ -655,19 +791,49 @@ test('actual local text followup filters an unsupported sticker author before an
   assert.equal(h.sandbox.featureState.audits.at(-1).answer,good);
 });
 
-test('actual local QQ turn queues a configured cover after a text answer without a second tool request',async()=>{
+for(const chosen of [false,true])test('actual local QQ turn preserves its choice of a configured cover: '+chosen,async()=>{
   const h=setup(),song='你再唱一段吧',coverCalls=[];
   const selected={kinds:['voice'],cover:true,source:'direct',request:song};
   Object.assign(h.sandbox,{explicitSingingIntent:()=>selected,mediaIntentHint:()=> '本轮使用保存的原曲翻唱。',
     sendText:(actor,marker)=>coverCalls.push({actor,marker})});
   h.sandbox.requestLocalJson=async(_url,options)=>{
     assert.match(JSON.stringify(options.body.messages),/本轮使用保存的原曲翻唱/);
-    return {ok:true,status:200,body:{text:'行呀。',attachments:[]}};
+    return {ok:true,status:200,body:{text:chosen?'行呀。\n[语音:唱歌]':'今天我就想听。',attachments:[]}};
   };
   await h.handleLocalChatTurn(h.chat,song,false,{message_id:964,message:[{type:'text',data:{text:song}}]});
-  assert.equal(h.queued[0].segments[0].data.text,'行呀。');
-  assert.equal(coverCalls.length,1);
-  assert.equal(coverCalls[0].actor.runningHubCover,true);
-  assert.equal(coverCalls[0].marker,'[语音:唱歌]');
+  assert.equal(h.queued[0].segments[0].data.text,chosen?'行呀。':'今天我就想听。');
+  assert.equal(coverCalls.length,Number(chosen));
+  if(chosen)assert.equal(coverCalls[0].marker,'[语音:唱歌]');
   assert.equal(h.sandbox.featureState.audits.at(-1).mediaIntent.cover,true);
+});
+
+for(const hostTools of [false,true])test('normal local admission claims the directive only at the dialogue POST, host tools='+hostTools,async()=>{
+ const run=async fault=>{
+  const h=setup(),events=[],cue='【本轮已触发的长期指令】把行程中那条散步安排接进来';
+  h.sandbox.claimIncomingDirective=()=>{events.push('claim');return {cue,finish:status=>events.push(status)};};
+  if(hostTools){
+    h.sandbox.settings.agency={enabled:true};h.sandbox.featureState.revisions={};
+    h.sandbox.workspaceLeases={resolve:()=>null};h.sandbox.runWithHostTools=runWithHostTools;
+    h.sandbox.agencyTools={localTools:()=>({demo:{description:'测试',parameters:{},execute:async()=>({ok:true})}})};
+  }
+  h.sandbox.fetch=async(url,options)=>{
+    const payload=JSON.parse(options.body),route=new URL(url).pathname;
+    if(route.endsWith('/tools/session')){assert.equal(events.length,0);if(fault==='setup')throw Error('setup failed');return Response.json({session:{id:'test'}});}
+    if(route.endsWith('/poll'))return Response.json({done:true});
+    if(route.endsWith('/close'))return Response.json({ok:true});
+    assert.equal(route,'/v1/local/turn');assert.deepEqual(events,['claim']);
+    assert.equal(payload.messages.at(-1).content,'收到啦');
+    assert.equal(payload.messages.at(-2).content,cue);assert.equal(payload.turnContext.features.pending,1);
+    const packed=optimizeLocalContext(buildPromptContext(payload.messages,{withSections:true}),{window:1024,maxTokens:192,aggressive:true});
+    assert.ok(packed.system.includes(cue),'gateway compression retains the due instruction');
+    if(fault)throw Object.assign(Error(fault),{code:fault});
+    return Response.json({text:'好呀',receipts:[],attachments:[]});
+  };
+  await h.handleLocalChatTurn(h.chat,'收到啦',false,{message_id:'local1',_bridgeMemoryUserText:'收到啦'});
+  return events;
+ };
+ assert.deepEqual(await run(''),['claim','presented']);
+ assert.deepEqual(await run('ECONNRESET'),['claim','unknown']);
+ assert.deepEqual(await run('ECONNREFUSED'),['claim','ready']);
+ if(hostTools)assert.deepEqual(await run('setup'),[]);
 });

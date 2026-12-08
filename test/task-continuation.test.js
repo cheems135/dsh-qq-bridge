@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createLocalAgent} from '../local-agent.js';
 import {executeLocalAutonomy} from '../local-autonomy.js';
 import {createLifeExecution} from '../life-execution.js';
+import {taskCompletion} from '../schedule-evidence.js';
 import {serviceTaskEvidence,latestTaskWait} from '../task-progress.js';
 import {createExecutionRuntime} from '../execution-runtime.js';
 
@@ -59,3 +60,52 @@ test('new QQ interruption at a phase checkpoint cancels before another operation
  await assert.rejects(agent.run({messages:[{role:'user',content:'执行多步'}],signal:controller.signal}),e=>e.name==='AbortError');assert.equal(calls,1);
 });
 
+
+test('a verified read cannot close a failed generation; legacy snapshots, genuine retry and partial closeout reflect receipts',async()=>{
+ async function start(){
+  const f=fixture();await f.engine.tick();const id=f.engine.snapshot(f.meta).jobs[0].id;
+  f.engine.record(id,f.meta,{ok:true,substantive:true,kind:'read',coverage:'实际读到参考资料'});
+  const receive=(taskId,status,submissionKey='')=>{
+   f.advance(1);
+   const step=f.engine.beginStep(id,f.meta,{key:'receipt'+f.now,effect:'read',idempotent:true}).step;
+   const serviceTask=serviceTaskEvidence({taskId,status},'test',f.now,submissionKey);
+   f.engine.settleStep(id,f.meta,step.id,{status:status==='failed'?'failed':'confirmed',evidence:{serviceTask}});
+  };
+  receive('image-job','running','request-A');receive('image-job','failed');
+  return {...f,id,receive};
+ }
+ for(const mode of ['same','retry','omit']){
+  const f=await start(),finish=args=>f.engine.finish(f.id,f.meta,args);
+  f.receive('another','completed','request-B');
+  assert.throws(()=>finish({status:'completed'}),/image-job.*失败/);
+  assert.equal(f.engine.snapshot(f.meta).jobs[0].actuallyCompleted,false);
+  assert.equal(taskCompletion({...f.engine.job(f.id,f.meta),status:'completed'}).actuallyCompleted,false);
+  if(mode==='omit'){
+   assert.throws(()=>finish({status:'incomplete'}),/原因/);
+   finish({status:'incomplete',note:'参考文章读完了，可选插图放弃。'});
+   assert.equal(f.engine.snapshot(f.meta).jobs[0].actuallyCompleted,false);
+  }else{
+   f.receive(mode==='same'?'image-job':'image-retry','completed',mode==='same'?'':'request-A');
+   f.engine.record(f.id,f.meta,{ok:true,substantive:true,kind:'image',file:'drawing.png'});
+   finish({status:'completed'});assert.equal(f.engine.snapshot(f.meta).jobs[0].actuallyCompleted,true);
+  }
+  await f.engine.close();
+ }
+});
+
+test('runtime waits on a submitted generation, rejects a failed poll and confirms a later identical generation with a new service ID',async()=>{
+ const f=fixture();await f.engine.tick();const job=f.engine.snapshot(f.meta).jobs[0];
+ const context={...f.meta,key:'private:12345',meta:{lifeJobId:job.id}},runtime=createExecutionRuntime({
+  policy:{check:()=>({}),consume(){}},metaFor:()=>f.meta,getLife:()=>f.engine,now:()=>f.now});
+ const run=(name,args,value)=>{f.advance(1);const exec={name,arguments:args};runtime.begin(exec,context);runtime.finish(exec,context,{value});};
+ const finish=()=>f.engine.finish(job.id,f.meta,{status:'completed'});
+ f.engine.record(job.id,f.meta,{ok:true,substantive:true,kind:'read',coverage:'文章参考已读'});
+ run('generate_image',{prompt:'雨中的小船',width:512},{taskId:'a',status:'queued',queued:true});
+ assert.throws(finish,/处理中/);
+ run('query_task',{action:'status',taskId:'a'},{taskId:'a',status:'failed',ok:false});
+ assert.throws(finish,/已失败/);
+ run('generate_image',{width:512,prompt:'雨中的小船'},{taskId:'b',status:'queued',queued:true});
+ run('query_task',{taskId:'b',action:'status'},{taskId:'b',status:'completed',file:'boat.png'});
+ f.engine.record(job.id,f.meta,{ok:true,substantive:true,kind:'image',file:'boat.png'});
+ assert.equal(finish().status,'completed');await f.engine.close();
+});

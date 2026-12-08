@@ -8,7 +8,10 @@ if (!(Test-Path -LiteralPath $exe)) {
 }
 $work = $PSScriptRoot
 $data = $env:DSH_QQ_CLIENT_DATA
-$argLine = '--enable-logging -q ' + $q
+$argLine = '--enable-logging'
+if ($env:DSH_QQ_SCAN_ONLY -ne '1') {
+  $argLine += ' -q ' + $q
+}
 if (![string]::IsNullOrWhiteSpace($data)) {
   New-Item -ItemType Directory -Force -Path $data | Out-Null
   $argLine = '--user-data-dir="' + $data + '" ' + $argLine

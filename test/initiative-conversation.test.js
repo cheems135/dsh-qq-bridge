@@ -96,6 +96,7 @@ test('actual API send gate enforces spacing but allows a new topic after the con
   const draft=words=>({...actor,segments:[{type:'text',data:{text:words}}]});
   const repairCheck=draft('修好了没嘛？');
   assert.match(check(repairCheck),/未要求追问/);
+  assert.equal(check({...repairCheck,segments:[...repairCheck.segments,{type:'image',data:{file:'new-share.jpg'}}]}),'');
   assert.equal(check(draft('刚发现一首吉他编曲，副歌突然安静下来很有意思。')),'');
   assert.equal(check({...repairCheck,manualInitiative:true}),'');
   assert.equal(check({...repairCheck,commitmentId:'agreed'}),'');
@@ -129,8 +130,8 @@ test('local pacing skips inference during the interval, then keeps reply status 
   assert.equal(inferences,1);assert.equal(sent,0);
 });
 
-test('local initiative leaves a stale check-in quiet without a failed-send record',async()=>{
-  const latest={role:'user',at:at-8*3600000,text:'等一下我修'};
+test('local initiative leaves a recent unrequested check-in quiet without a failed-send record',async()=>{
+  const latest={role:'user',at:at-2*3600000,text:'等一下我修'};
   const c={id:'p',key:chat,accountId,personaId,signature:'old',allowed:true,lastIncoming:latest.at,lastUser:latest,
     day:'2026-11-19',clock:'16:04',history:[{role:'user',content:'等一下我修'}]};
   const audited=[];
@@ -144,4 +145,19 @@ test('local initiative leaves a stale check-in quiet without a failed-send recor
   assert.equal(audited.at(-1).result.proposedDecision,'speech');
   assert.equal(audited.at(-1).result.gate,'routine-followup');
   assert.equal(audited.at(-1).status,'returned');
+});
+
+test('local initiative can deliver a full share and releases a week-old routine without a second completion',async()=>{
+ for(const [age,draft] of [[2*3600000,'我刚录到一声鸟叫。它把你吵醒了吗？'],[7*86400000,'你醒了吗？']]){
+   const lastUser={role:'user',at:at-age,text:'我去睡觉了'};
+   const c={id:'p',key:chat,accountId,personaId,signature:'same',allowed:true,lastIncoming:lastUser.at,lastUser,
+     day:'2026-11-19',clock:'16:04',history:[{role:'user',content:lastUser.text}]};
+   let calls=0;
+   const local=createLocalInitiative({context:()=>c,now:()=>at,
+     probe:async()=>({status:'ready',contextWindow:4096,maxOutputTokens:512,features:{text:{supported:true},json:{supported:true}}}),
+     infer:async()=>{calls++;return JSON.stringify({speak:true,text:draft});},
+     deliver:async({text})=>{assert.equal(text,draft);return 'queued-share';}});
+   assert.equal((await local.tick()).status,'queued');
+   assert.equal(calls,1);
+ }
 });

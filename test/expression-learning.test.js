@@ -230,7 +230,11 @@ test('a public reference tracks retrieval, actual outcome and negative feedback 
       service.recordOutcome(meta,{auditId,status:'silent'});
       assert.equal(service.snapshot(meta).applications[0].status,'delivered');
     }
-    assert.equal(service.feedback(meta,{id:auditId,rating:-1}).changed,1);
+    assert.equal(service.feedback(meta,{id:auditId,rating:-1}).changed,0);
+    const [target]=service.snapshot(meta).applications[0].feedbackOptions;
+    assert.equal(target.id,id);
+    assert.equal(service.feedback(meta,{id:auditId,rating:-1,target}).changed,1);
+    assert.equal(service.feedback(meta,{id:auditId,rating:-1,target}).changed,0);
   }
   const service=f.learner,view=service.snapshot(meta),ref=view.references.find(row=>row.id===id);
   assert.equal(view.learned,0);assert.equal(view.items.length,0);assert.equal(view.corpus,view.references.length);
@@ -295,6 +299,8 @@ test('the QQ path binds an explicit followup to the real sticker and recalls it 
   deps.messages=[];
   const incoming={user_id:owner,message_id:'days-later',time:(at+86_400_000)/1000,message:[resent]};
   assert.match(host().imageTurnHint(chat,incoming),/约定的含义】"认栽"/);
+  assert.match(host().imageTurnHint(chat,incoming),/该表情包意思为“认栽”/);
+  assert.match(host().imageTurnHint(chat,incoming),/只有这句原话算数/);
   assert.doesNotMatch(host().imageTurnHint(chat,{...incoming,message:[different]}),/约定的含义/);
   assert.doesNotMatch(host().imageTurnHint({...chat,kind:'group'},incoming),/约定的含义/);
   const ambiguous={...payload,message:[sticker,different,originalText]};

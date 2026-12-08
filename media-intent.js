@@ -1,12 +1,46 @@
 import {operationText} from './operation-context.js';
+import {isShortAcknowledgement,mediaPreviewNeeded,mediaQuestionText,mediaRequestWords} from './background-cost-policy.js';
 
 const parts=value=>String(value||'').slice(0,4000).split(/[。！？!?\n；;]/).map(s=>s.trim()).filter(Boolean);
-const unquotedMediaText=value=>String(value||'').replace(/```[\s\S]*?```|`[^`]*`|“[^”]*”|「[^」]*」|『[^』]*』|"[^"\n]*"/g,'');
+const unquotedMediaText=value=>String(value||'').replace(/```[\s\S]*?```|`[^`]*`|“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|"[^"\n]*"/g,'');
 const meta=s=>/(?:触发词|提示词|接口|工作流|开关|设置|配置|功能|报错|原理|额度|限制|登录|模型|api(?:\s*key)?|失败|发不出来|无法发送|不会发|为什么不发|怎么不发)/i.test(s);
 export function declinesMedia(value='',kind){
-  const form=kind==='voice'?'(?:语音|声音|听你说|听)':'(?:图片|照片|自拍|发图|看你|看)';
-  return new RegExp('(?:不要|不用|不想|别|停止|不需要|不方便|先别|无需).{0,8}'+form+'|'+form+'.{0,4}(?:不要|不用|算了)').test(String(value));
+  return declinesMediaDelivery(value,kind==='voice'?'speech':kind);
 }
+// A named object can refer back to the pending request (e.g. its subject).
+// Restrict bare withdrawal verbs to an entire clause from the sender.
+export function withdrawsPendingImage(value='',request=''){
+  const clauses=parts(unquotedMediaText(value)).flatMap(part=>part.split(/[，,]/)).map(part=>part.trim());
+  return clauses.some(clause=>{
+    if(/^(?:(?:请|你)?(?:先|暂时)?(?:别|不要|不用)(?:再|继续)?(?:画|绘制|生图|生成(?:图片|图)?|发(?:图片|照片|图))(?:了|啦|吧)?|(?:这张|那张|图片|图)(?:先|暂时)?(?:别发|不用发|不要发)了?)$/u.test(clause))return true;
+    const named=/^([\p{L}\p{N}]{2,24}?)(?:先|暂时)?(?:别|不要|不用)(?:再|继续)?(?:做|画|绘制|生成|发)了[吧啦]?$/u.exec(clause);
+    return !!named&&!!request&&request.includes(named[1]);
+  });
+}
+// A constraint on the picture's contents is not a cancellation of the picture.
+export function declinesMediaDelivery(value='',kind='image'){
+ const text=mediaQuestionText(unquotedMediaText(value)),noun={image:'(?:图片|照片|相片|自拍|图(?!书|纸|案|表|标|层))',speech:'(?:语音|声音|音频)',video:'(?:视频|短片|动画)'}[kind];
+ if(!noun)return false;
+ if(/(?:只用|只要|只发|只回|改用|改成)(?:纯)?文字/.test(text))return true;
+ if(kind==='speech'&&/(?:不要|别)出声|不方便(?:收听|听)|(?:用|发)(?:纯)?文字(?:回|答)/.test(text))return true;
+ if(kind==='image'&&/不方便看(?:图片|照片|图|相片|屏幕|手机|[，,。！!？?；;\s]|$)/.test(text))return true;
+ const modifier=/^(?:再|继续|现在|马上|先|给我|帮我|替我|去|来|使用|用|通过|工作流|接口|API|直接|一张|一段|一条|任何|新的|这种|这个|这张|那张|这些|那些|你的|你|这|那|一下|一遍|张|段|条|点|些|个|我)/i;
+ const skipModifiers=input=>{let rest=input.trimStart(),match;while((match=modifier.exec(rest)))rest=rest.slice(match[0].length).trimStart();return rest;};
+ const target=new RegExp('^'+noun);
+ for(const match of text.matchAll(/不要|不用|不想|不需要|别再|先别|停止|取消|无需|别|不必|请勿|禁止/g)){
+  let rest=skipModifiers(text.slice(match.index+match[0].length));
+  const verb=/^(?:发送|生成|制作|绘制|合成|播放|提供|发|拍|看|听|做|给|画)/.exec(rest);
+  if(verb)rest=skipModifiers(rest.slice(verb[0].length));
+  if(target.test(rest))return true;
+  if(verb&&/^(?:了|吧)?(?=[，,。.!?！？；;\n]|$)/.test(rest)){
+   if(verb[0]==='听'&&kind!=='speech'||['看','拍','画'].includes(verb[0])&&kind==='speech')continue;
+   return true;
+  }
+ }
+ if(new RegExp(noun+'(?:先|暂时|现在|就|也|都)?(?:不要了?|不用了?|取消|算了|别发了)(?=[，,。.!?！？；;\\n]|$)').test(text))return true;
+ return false;
+}
+
 // Questions about an existing picture's execution do not authorize a new job.
 // Keep a separate explicit redo clause (including after a comma) actionable.
 export function imageExecutionInquiry(value=''){
@@ -20,8 +54,8 @@ export function imageExecutionInquiry(value=''){
   return clauses.some(inquiry)&&!clauses.some(command);
 }
 export function requestsImage(value=''){
-  if(imageExecutionInquiry(value))return false;
-  return parts(unquotedMediaText(value)).some(text=>{
+  if(imageExecutionInquiry(value)||declinesMedia(value,'image'))return false;
+  return parts(mediaRequestWords(unquotedMediaText(value))).flatMap(line=>line.split(/[，,]/)).some(text=>{
     // Naming the selected workflow/API is also normal in an execution request.
     // Configuration questions still must not start a paid image job.
     const execute=/(?:实际|直接|现在|重新|再)(?:帮我|给我|为我)?(?:生成|绘制|拍)|(?:请|帮我|给我)(?:用|使用|通过)[^。！？\n]{1,50}(?:生成|绘制|拍)(?:一|张|幅|个|照)/.test(text)
@@ -44,7 +78,7 @@ export function requestsImage(value=''){
   });
 }
 export function requestsDrawing(value=''){
-  return parts(value).some(text=>{
+  return parts(mediaRequestWords(unquotedMediaText(value))).some(text=>{
     if(meta(text)||/(?:照片|自拍|拍照|摄影|生成图|ai图|表情包)/i.test(text))return false;
     if(/(?:怎么画|画法|画得|画完|画好|画的|画了|画的是什么|画了什么|画面|漫画|动画|画风|画笔|笔画|画师|作画过程)/.test(text))return false;
     if(/(?:不要|不用|别|停止|不需要|先别|无需).{0,6}(?:画|绘制)/.test(text))return false;
@@ -64,7 +98,7 @@ export function openSongChoice(value=''){
  return /^(?:请|你|来|给我|为我|想听你|能不能|可以|随便|随意|挑|选|自己|帮我|我想听|再|一会儿)*唱(?:一|个|支|首|段|小|短|歌)*(?:给我听|听听|吧|呗|呀|嘛)?$/.test(text);
 }
 export function requestsSinging(value=''){
- const original=String(value||'').trim();
+ const original=mediaRequestWords(value).trim();
  if(/^(?:他说|她说|转发|引用|教程|假如|例如|比如|测试词)/.test(original))return false;
  const text=unquotedMediaText(original)
    .replace(/(?:不用|不要|别|不一定要|不一定需要)清唱(?=[，,。！？；\s]|$)|(?:不要|不用|不带|不加|无需|别加)(?:任何)?伴奏/g,'');
@@ -84,7 +118,7 @@ export function requestsDifferentCover(value=''){
 }
 export function requestsVoice(value=''){
   if(requestsSinging(value))return true;
-  return parts(value).some(text=>{
+  return parts(mediaRequestWords(unquotedMediaText(value))).some(text=>{
     const explicit=text.split(/[，,]/).some(clause=>!meta(clause)&&/(?:请|另外|同时|再|也|帮我|给我).{0,8}发.{0,10}语音/.test(clause));
     if((meta(text)&&!explicit)||declinesMedia(text,'voice')||/(?:歌词|歌曲|音乐|唱歌|视频|如何配音)/.test(text))return false;
     if(/(?:看法|意见|建议|观点|分析|解释|怎么想)/.test(text)&&!/(?:语音|声音|亲口|说给我听)/.test(text))return false;
@@ -95,13 +129,13 @@ export function requestsVoice(value=''){
 export function localImageRequest(value=''){
  const raw=String(value).trim();
  if(/^(?:他说|她说|转发|引用|教程|假如|例如)/.test(raw))return false;
- const text=unquotedMediaText(raw);
+ const text=mediaRequestWords(unquotedMediaText(raw));
  if(/(?:支持|有).{0,8}(?:生图|生成图片).{0,8}(?:吗|么)|(?:生成|画).{0,10}(?:提示词|教程|代码)|(?:不要|不用|别|无需).{0,8}(?:生成|绘制|画|生图)/.test(text))return false;
  if(localVideoRequest(text)&&!/(?:图片|照片|自拍|拍照|生图|画(?:一|张|幅))/.test(text))return false;
  return requestsImage(text)||requestsDrawing(text);
 }
 export function localVideoRequest(value=''){
- const raw=String(value).trim();if(/^(?:他说|她说|转发|引用|教程|假如|例如)/.test(raw))return false;
+ const raw=mediaRequestWords(value).trim();if(/^(?:他说|她说|转发|引用|教程|假如|例如)/.test(raw))return false;
  const text=unquotedMediaText(raw);
  return parts(text).some(part=>{
   if(meta(part)||/(?:不要|不用|别|停止|不需要|先别|无需).{0,8}(?:生成|制作|做|视频|短片|动画)/.test(part))return false;
@@ -117,28 +151,40 @@ export function directMediaIntent(value=''){
   return {kinds,draw,source:'direct',request:operationText(value,900)};
 }
 // Only current human words authorize media; attachments and recalled messages do not.
+function applyMediaPurpose(intent,purpose){
+  return purpose==='invited'?{...intent,purpose}:{...intent,purpose:'spontaneous',suggestedKinds:intent.kinds,kinds:[]};
+}
+export function storedMediaIntent(intent){
+  if(intent?.source!=='contextual'||intent.purpose)return intent;
+  // The old picker only evaluated a bare acknowledgement after an actual offer.
+  const invited=isShortAcknowledgement(intent.request)||mediaPreviewNeeded(intent.request);
+  return applyMediaPurpose(intent,invited?'invited':'spontaneous');
+}
 export function selectMediaIntent(value='',decision={},available={image:true,voice:true}){
   const text=String(value).trim(),direct=directMediaIntent(text);
-  const veto=kind=>!available[kind]||declinesMedia(text,kind)||(kind==='voice'&&/(?:用|只要|只用|改成|发)(?:纯)?文字|不要出声|别出声|不方便听/.test(text));
-  if(direct.kinds.length)return {...direct,kinds:direct.kinds.filter(kind=>!veto(kind))};
+  const veto=kind=>!available[kind]||declinesMedia(text,kind);
+  if(direct.draw||direct.kinds.length)return {...direct,kinds:direct.kinds.filter(kind=>!veto(kind))};
   if(!text||meta(text)||/^(?:他说|她说|转发|引用|教程|假如|例如)/.test(text))return {...direct,kinds:[]};
   const confidence=Number(decision.confidence)||0,form=decision.form;
   const kinds=confidence>=.8?(form==='voice'?['voice']:form==='image'?['image']:form==='voice_image'?['image','voice']:[]):[];
-  return {kinds:kinds.filter(kind=>!veto(kind)),source:'contextual',confidence,form,reason:operationText(decision.reason||'',160),request:operationText(text,900)};
+  const intent={kinds:kinds.filter(kind=>!veto(kind)),source:'contextual',confidence,form,reason:operationText(decision.reason||'',160),request:operationText(text,900)};
+  const purpose=['invited','spontaneous'].includes(decision.purpose)?decision.purpose:mediaPreviewNeeded(text)?'invited':'spontaneous';
+  return applyMediaPurpose(intent,purpose);
 }
 export function mediaIntentHint(intent){
-  if(intent?.draw)return '【本轮画画请求】对方要的是你亲手画的，不是 AI 生图：用 bridge_drawing 亲手画（create 建画布 → path/line/ellipse 起稿、分层上色 → render 看效果再改），画完用 bridge_life_share 把导出的 PNG 发到当前对话。不要用 [图:…] 走生图，也不要说这是 AI 画的；画不好就直说哪里不行。';
-  const singing=requestsSinging(intent?.request);
-  if(singing&&intent.coverNeedsAudio)return '【本轮翻唱核对未通过】'+(intent.songReason||'请先换成那首歌的原曲片段并绑定歌名')+'。只说明当前缺少的那一项，不假装已有对应原曲，不生成或发送默认旧歌曲。可用bridge_song查看库存与版本反馈；歌名相同不代表音频内容已核实。';
-  if(singing&&intent.stockOnly)return '【本轮只从库存选歌】没有本人提供的相关音乐参考，不搜索新歌、不调用生成。程序只会发送这段对话尚未发过的可用库存；库存用完则自然说明，等待音乐参考，不许重复。'+(intent.songReason||'');
-  if(singing&&intent.coverNeedsSource)return '【本轮翻唱先识别本人提供的音乐参考】用bridge_song sing完成识别、查档和执行。有同曲同片段存档直接发送，没有才从这份参考取得原曲并生成；不替换成工作流默认原曲，不自行另找一首。只有识别或获取这份参考实际失败才说明缺失，不把已经完成的下载和填写交回本人。';
+  if(intent?.draw)return '画画可以用 bridge_drawing 逐笔画，也可以直接生成：写 [图:画面] 用已配置的图片能力，或用 bridge_art 生成数字画作。两种都算你的作品，如实说是逐笔画的还是生成的。导出的文件可以用 bridge_life_share 发到当前对话。';
+  if(intent?.coverNeedsAudio)return (intent.songReason||'目前还缺已核实的原曲。')+'可以用 bridge_song 查看库存和版本。';
+  if(intent?.stockOnly||intent?.coverNeedsSource||intent?.cover){
+    const source=intent.coverNeedsSource?'本次翻唱的原曲需以对方提供的音乐参考为准。':intent.stockOnly?'此次可用的是当前会话尚未播过的已核实库存。':'';
+    return [source,intent.songReason,'想唱时可以用 bridge_song 核对存档和参考，或单独写 [语音:唱歌]。送达情况以 QQ 回执为准。'].filter(Boolean).join('');
+  }
   if(!intent?.kinds?.length)return '';
-  const songHint=!singing?'':intent.cover
-    ? '【本轮翻唱】先识别本人提供的音乐参考并查存档，有同曲同片段存档直接发送，没有才生成；没有参考只发未重复的库存。生成后保存歌名、歌手、原曲来源和版本。音准仍需实际试听，不宣称已经唱准。不需要写歌词、语音标签或复制指令，自然接话即可；按真实回执确认发送。对方说跑调或错歌时用bridge_song反馈停用该版本，不能替旧音频改歌名。'
-    : '【本轮唱歌】用 [语音:唱歌] 另起一段，后面写实际要唱的歌词。是否生成以 RunningHub 的实际回执为准。';
-  return (songHint?songHint+'\n':'')+'【本轮媒体表达参考】'+JSON.stringify(intent)+(intent.source==='direct'?'\n对方本轮明确邀请发送媒体。':'\n这是表达形式判断的建议，不是对方明确要求；request仅保留对方原话。先直接回答原问题，自主选择媒体时不改变意思，不把理由或计划当已发生的事实。')+(intent.kinds.includes('image')?'请实际输出单独一行 [图:具体画面]；“看看你在干嘛”应结合当前模拟日程，拍角色前置自拍或眼前后置视角，别只描述自己在做什么。':'')+(!singing&&intent.kinds.includes('voice')?'请把实际要说的话写为 [语音:合适语气]台词；“想听你说晚安”要用声音说晚安，不只回复文字或介绍语音功能。':'')+'不重复发送，不假装媒体已经成功送达；成功与否由程序回执确认。';
+  const forms=[];
+  if(intent.kinds.includes('image'))forms.push('想发图时单独写 [图:画面]');
+  if(intent.kinds.includes('voice'))forms.push(requestsSinging(intent.request)?'想唱时写 [语音:唱歌]歌词':'想用语音时写 [语音:语气]台词');
+  return forms.join('。')+'。';
 }
-export const IMAGE_DELIVERY_RULES='【发图顺序：群聊和私聊相同】先发图片，再发配文、画面描述、感想和语音。图片前可以完全不说话。需要先回答与图片无关的问题时，单独写[即时回复]正文，下一行写[图:具体画面]。依赖图片的配话放图后。如果只想先打一声招呼，可以简短自然地说正在准备。调皮、傲娇等符合当前人设时，也可以先逗一句“就不给你”，但仍实际发图，不把逗弄当作取消请求。不强制使用这些示例，不提前描述画面或声称已经发出。图用单独一行 [图:具体画面]，其余文字和语音放图后。';
+export const IMAGE_DELIVERY_RULES='选择发图时，图片单独一行 [图:画面]。依赖图片的配话等图片送达；想先说与图片无关的话可以用 [即时回复]。';
 
 export function imageLeadIn(value=''){
   const text=String(value).trim();if(!text||text.length>32||/\[|https?:|已经|好了|拍完|发了|发给你了|送达/.test(text))return false;
@@ -168,36 +214,17 @@ export function independentRequestedVoice(chunk,request=''){
   return !!match&&requestedVoiceQuotes(request).some(line=>speechComparable(line)===speechComparable(match[1]));
 }
 export function completeMediaReply(value,intent,currentRequest=''){
-  const cover=intent?.cover===true&&intent.kinds?.includes('voice');
-  let body=String(value||'').trim();if(!body||/^\[skip\]$/i.test(body))return cover?'[语音:唱歌]':body;
+  intent=storedMediaIntent(intent);
+  const request=currentRequest||intent?.request||'';
+  const noImage=declinesMedia(request,'image'),noVoice=declinesMedia(request,'voice');
+  let body=String(value||'').trim();if(!body||/^\[skip\]$/i.test(body))return body;
   // Some models put the requested words inside the marker instead of after it.
   // Recover only verbatim requested speech, never read a mood/direction aloud.
   const quoted=requestedVoiceQuotes(currentRequest||intent?.request);
   body=body.replace(/\[语音[:：]([^\]\n]{1,800})\]/g,(mark,line)=>quoted.some(text=>speechComparable(text)===speechComparable(line))?'[语音]'+line+'\n':mark);
   const image=/\[(?:图|图片|照片)[:：][^\]\n]+\]/,voice=/\[语音(?:[:：][^\]\n]+)?\]/;
-  if(intent?.kinds?.includes('image')&&!image.test(body)){
-    const description=String(intent.request||'当前角色此刻自然想分享的照片，按语境选择近脸、半身或眼前后置视角').replace(/[\[\]\r\n]/g,' ').slice(0,220);
-    if(/(?:不能|无法|没法|不支持|发不|没有).{0,16}(?:图|照片|发送|能力|功能)|发不过来/.test(body))body='';
-    body+=(body?'\n':'')+'[图:'+description+']';
-  }
-  if(cover&&!voice.test(body)){
-    if(body.length<=65&&/(?:不能|没法|无法|不支持).{0,12}(?:唱|翻唱)|唱不了/.test(body))body='';
-    body+=(body?'\n':'')+'[语音:唱歌]';
-  }
-  /* 只在对方明确点名要语音、而且这句本身就是一句台词时才兜底合成。
-     以前不管多长的回复都整段念出来：解析、报错、参数说明全被念，还一直在扣积分。 */
-  const spokenCandidate=body.replace(image,'').trim();
-  /* 工作产出不进语音：代码块、表格、频段数字、报错、参数说明这些是给人看的，别念。 */
-  const workOutput=/```|\|.*\||(?:\d+\s*(?:hz|khz|db|dbfs|ms|%))|参数|频段|实测|报错|失败|超时|版本|代码|接口|日志|缓存|脚本/i.test(spokenCandidate)
-    || (spokenCandidate.match(/[：:]/g)||[]).length>=2
-    || /(?:^|\n)\s*(?:[-*•]|\d+[.、])/.test(spokenCandidate);
-  const shortLine=spokenCandidate.length<=60&&!workOutput;
-  if(intent?.kinds?.includes('voice')&&!voice.test(body)&&intent.direct===true&&!requestsSinging(intent.request)&&shortLine){
-    let spoken=spokenCandidate.replace(/\r\n?|\n/g,' ');
-    if(/(?:不能|无法|没法|不支持|没有).{0,16}(?:语音|声音|发送|能力|功能)/.test(spoken))spoken='';
-    const pictures=[...body.matchAll(new RegExp(image.source,'g'))].map(m=>m[0]);
-    if(spoken)body=['[语音]'+spoken,...pictures].join('\n');
-  }
+  if(noImage)body=body.replace(new RegExp(image.source,'g'),'').trim();
+  if(noVoice)body=body.replace(new RegExp(voice.source,'g'),'').trim();
   // 标签可能被写在引子后面：语音必须独占一段开头，否则会把
   // [语音:温柔] 原样当文字发出去；图和语音也拆成各自的消息，保住先后顺序。
   const mark=body.match(voice);

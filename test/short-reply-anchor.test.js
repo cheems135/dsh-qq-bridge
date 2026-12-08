@@ -20,12 +20,13 @@ test('a bare confirmation anchors to the actual last delivered sentence in its o
  ];
  const anchor=recentReplyAnchor(ledger,{...scope,excludeIds:['incoming']});
  assert.equal(anchor.text,'那我继续整理刚才这段。');
- assert.match(replyAnchorHint(anchor),/实际送达/);
+ assert.equal(replyAnchorHint(anchor),'【短回复承接】QQ 刚确认接收你发往本对话的上一句话：'+JSON.stringify(anchor.text));
  assert.doesNotMatch(replyAnchorHint(anchor),/桌面|草稿|另一个/);
  assert.equal(recentReplyAnchor(ledger,scope),null,'the intervening user post cannot be mistaken for an answer to the bridge');
  const explicit=recentReplyAnchor(ledger,{...scope,replyId:'old'});
  assert.equal(explicit.text,'桌面上有什么？');
  assert.equal(explicit.quoted,true);
+ assert.equal(replyAnchorHint(explicit),'【短回复承接】对方引用了你发的这句话：'+JSON.stringify(explicit.text));
  assert.equal(recentReplyAnchor(ledger,{...scope,replyId:'old',floor:10_000}),null);
  assert.equal(recentReplyAnchor(ledger,{...scope,words:'好的，帮我看这段代码'}),null);
 });
@@ -44,7 +45,7 @@ test('a bare repair or surprised question refers to the delivered line without a
   const anchor=recentReplyAnchor([offer],{...scope,words});
   assert.equal(anchor.text,offer.text);
   assert.equal(anchor.clarification,true);
-  assert.match(replyAnchorHint(anchor),/没有应下/);
+  assert.equal(replyAnchorHint(anchor),'【短回复承接】QQ 刚确认接收你发往本对话的上一句话：'+JSON.stringify(offer.text)+'\n这条短回复本身没有应下邀约或要求执行操作。');
   assert.equal(isShortAcknowledgement(words),false);
   assert.equal(mediaPreviewNeeded(words,[anchor]),false);
   assert.equal(localMediaPlanningCandidate(words),false);

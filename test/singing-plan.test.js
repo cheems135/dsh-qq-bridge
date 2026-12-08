@@ -8,6 +8,8 @@ import {parseSingingRequest,selectSingingPlan,singingSegment} from '../singing-p
 import {isRunningHubCover,normalizeRunningHubAudio} from '../runninghub-audio.js';
 import {selectReferenceSinging,sameMusicReference} from '../singing-policy.js';
 import {mergeSyncJson} from '../sync-union.js';
+import {querySongLibrary,songLibraryFeatures} from '../feature-library-functions.js';
+import {createFeatureWorkshop} from '../feature-workshop.js';
 
 const config={id:'2058763737900867585',songAudio:'api/qingtian.wav',songTitle:'晴天',songArtist:'原唱',songIdentityAudio:'api/qingtian.wav',nodeInfoList:[{nodeId:'5',fieldName:'audio',fieldValue:'{{song_audio}}'}]};
 const sourceSong={title:'晴天',artist:'原唱',audio:config.songAudio,verified:true};
@@ -164,4 +166,59 @@ test('model feedback needs actual user words, and rejecting a recent unnamed ren
  await assert.rejects(feedback({action:'feedback',id:'recent',quality:'accepted',feedbackQuote:'我唱得很好'},{key:'private:12345'}),/真实|实际/);
  const result=await feedback({action:'feedback',id:'recent',quality:'rejected',feedbackQuote:'这版跑调了，别再发了'},{key:'private:12345'});
  assert.equal(result.cover.quality,'rejected');assert.equal(record.result.song.quality,'rejected');assert(library.isRejectedFile(file));
+});
+
+test('real bridge_song list applies the current persona’s tested library order to authorized host records',async t=>{
+  const {root}=fixture(t);
+  const scope={accountId:'account',personaId:'p'};
+  const shop=createFeatureWorkshop({directory:()=>join(root,'workshop'),catalog:songLibraryFeatures});
+  const data=[
+    {id:'c1',title:'Moonlight',artist:'Uno',quality:'unreviewed',file:'private-file.wav'},
+    {id:'c2',title:'Moon',artist:'Uno',quality:'accepted',file:'private-file.wav'},
+  ];
+  let owner=true;
+  const source={title:'Moon',artist:'Uno',duration:15,url:'private-source'};
+  const recording={id:'r1',result:{song:{title:'Moonlight',artist:'Uno'}}};
+  const hostList=extract('songLibraryAction',{
+    toolActorIsOwner:()=>owner,settings:{activeAccountId:'account',owners:[]},activePersona:()=>({id:'p'}),
+    coverLibraryFor:()=>({list:()=>data}),publicCover:extract('publicCover',{}),
+    recentCoverInvocations:()=>[recording],singingSources:{list:()=>[source]},querySongLibrary,
+    featureWorkshop:{invoke:(current,id,input)=>{
+      assert.deepEqual(current,scope);
+      for(const entry of input.entries)assert.deepEqual(Object.keys(entry).sort(),['artist','kind','quality','title']);
+      assert.doesNotMatch(JSON.stringify(input),/private-file|private-source|c1|c2|r1/);
+      return shop.invoke(current,id,input);
+    }},
+  });
+  const list=(query={})=>hostList({action:'list',...query},{chat:{},key:'private:test'});
+  assert.deepEqual((await list()).covers.map(row=>row.id),['c1','c2']);
+  assert.deepEqual((await list({title:'ＭＯＯＮ',artist:'uno'})).covers.map(row=>row.id),['c2','c1']);
+  const act=(action,options={})=>shop.act({name:'song.list',action,...options},scope,()=>{});
+  const base=await act('read');
+  assert.match(base.source,/function songListScores/);
+  const sample={entries:[{kind:'covers',title:'Moon',artist:'Uno',quality:'accepted'}]};
+  await assert.rejects(act('test',{revision:base.revision,input:sample,source:'()=>[{id:"invented"}]'}),/接口/);
+  const tested=await act('test',{revision:base.revision,input:sample,expected:[9],source:"({entries})=>entries.map(row=>row.kind==='covers'?(row.quality==='accepted'?9:0):null)"});
+  const changed=await act('enable',{revision:base.revision,token:tested.token});
+  const result=await list();
+  assert.deepEqual(result.covers.map(row=>row.id),['c2','c1']);
+  assert.deepEqual(result.recent,[]);
+  assert.deepEqual(result.sources,[]);
+  owner=false;
+  await assert.rejects(list(),/真实号主/);
+  owner=true;
+  await act('restore',{revision:changed.revision});
+  assert.deepEqual((await list()).covers.map(row=>row.id),['c1','c2']);
+  assert.deepEqual((await list()).sources,[{title:'Moon',artist:'Uno',duration:15}]);
+});
+
+test('song query ranks across bounded batches and preserves equal-score ordering',async()=>{
+  const covers=Array.from({length:34},(_,id)=>({id,title:id%2?'A':'B',quality:'accepted'}));
+  const sizes=[];
+  const rows=await querySongLibrary({covers,sources:[],recent:[]},{},input=>{
+    sizes.push(input.entries.length);
+    return input.entries.map(row=>row.title==='A'?2:1);
+  });
+  assert.deepEqual(sizes,[16,16,2]);
+  assert.deepEqual(rows.covers.map(row=>row.id),[...covers.filter(row=>row.title==='A'),...covers.filter(row=>row.title==='B')].map(row=>row.id));
 });

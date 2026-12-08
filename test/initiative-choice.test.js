@@ -53,7 +53,7 @@ test('runtime reserves cadence immediately before model call',async()=>{
  assert(part.indexOf("initiativeCadenceGate(true,freshOpportunity.key||'')")<part.indexOf('await decideInitiative'));
  assert(part.indexOf('pick=chosen')<part.indexOf('const switchedOn'));
  assert.match(part,/if \(!switchedOn\)/);
- assert.match(part,/if\(!manual&&!selectInitiative\(\[pick\],auto,config\)\)/);
+ assert.match(part,/if\(!manual&&!selectInitiative\(\[pick\],auto,config,moodOptions\)\)/);
  assert.match(part,/effectiveGroups\(\)\.includes\(String\(pick.groupId\)\)/);
 });
 test('one private proactive decision can select image or voice for the same contact',async()=>{

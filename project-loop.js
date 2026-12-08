@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {applyInteractionAssessment,continuityState} from './interaction-continuity.js';
+import {applyInteractionAssessment,continuityState,restingThoughtEvidence,RESTING_THOUGHT_RULE} from './interaction-continuity.js';
 const DAY=86400000;
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0,24);
 const list=v=>Array.isArray(v)?v:[];
@@ -101,11 +101,14 @@ export function applyProjectReviews(value,reviews,{scope,thoughts=[],now=Date.no
   return {state,accepted};
 }
 
-export function projectLoopContext(value,thoughts,{scope,now=Date.now(),compact=false}={}){
+export function projectLoopContext(value,thoughts,{scope,now=Date.now(),compact=false,snapshot}={}){
   const state=projectLoopState(value,scope,now),known=new Set(list(thoughts).map(t=>t.id));
   const attempts=state.attempts.filter(a=>known.has(a.thoughtId)).slice(-8).map(a=>({id:a.id,thoughtId:a.thoughtId,jobId:a.jobId,status:a.status,goal:text(a.goal,360),result:a.result,review:state.reviews.findLast(r=>r.attemptId===a.id&&r.resultId===a.result?.id)||null}));
-  const options=list(thoughts).filter(t=>t.status==='active'||t.status==='resting').map(t=>({thoughtId:t.id,topic:t.topic,why:t.why,next:t.next,status:t.status,horizon:t.horizon||'recent',pending:state.attempts.some(a=>a.thoughtId===t.id&&PENDING.has(a.status)),needsReview:state.attempts.some(a=>a.thoughtId===t.id&&a.result&&!state.reviews.some(r=>r.attemptId===a.id&&r.resultId===a.result.id))})).sort((a,b)=>Number(b.needsReview)-Number(a.needsReview)||Number(a.pending)-Number(b.pending)).slice(0,8);
-  return {options:compact?options.slice(0,4).map(o=>({...o,why:text(o.why,100),next:text(o.next,120)})):options,attempts:compact?attempts.slice(-3).map(a=>({...a,goal:text(a.goal,160),result:a.result?{...a.result,coverage:text(a.result.coverage,200),note:text(a.result.note,100)}:null})):attempts,note:'实际任务记录不等于用户已读；review是角色的暂时判断，不是执行证据。任务待核对时不重放，已有结果先理解再决定下一步。'};
+  const options=list(thoughts).filter(t=>t.status==='active'||t.status==='resting').map(t=>{
+    const reconsiderOn=restingThoughtEvidence(t,snapshot?.scope===scope?snapshot:null).map(f=>({id:f.id,kind:f.kind,text:text(f.text,compact?96:160),...(f.complete===true?{complete:true}:{})}));
+    return {thoughtId:t.id,topic:t.topic,why:t.why,next:t.next,status:t.status,horizon:t.horizon||'recent',pending:state.attempts.some(a=>a.thoughtId===t.id&&PENDING.has(a.status)),needsReview:state.attempts.some(a=>a.thoughtId===t.id&&a.result&&!state.reviews.some(r=>r.attemptId===a.id&&r.resultId===a.result.id)),...(reconsiderOn.length?{reconsiderOn}:{})};
+  }).sort((a,b)=>Number(b.needsReview)-Number(a.needsReview)||Number(a.pending)-Number(b.pending)||Number(!!b.reconsiderOn)-Number(!!a.reconsiderOn)).slice(0,compact?4:8);
+  return {options:compact?options.map(o=>({...o,why:text(o.why,100),next:text(o.next,120)})):options,attempts:compact?attempts.slice(-3).map(a=>({...a,goal:text(a.goal,160),result:a.result?{...a.result,coverage:text(a.result.coverage,200),note:text(a.result.note,100)}:null})):attempts,note:'实际任务记录不等于用户已读；review是角色的暂时判断，不是执行证据。任务待核对时不重放，已有结果先理解再决定下一步。'+(options.some(o=>o.reconsiderOn)?RESTING_THOUGHT_RULE:'')};
 }
 
 export function normalizeProjectLink(value){

@@ -18,7 +18,7 @@ test('the same notice twice yields one record and one stable message id',()=>{co
 test('an unknown sender never gets a file record or a hint',()=>{const h=host({allowed:['54321']});const p=h.receive(structuredClone(h.notice));assert.equal(h.rows.length,0);assert.equal(segmentsOf(p.message).some(s=>s._qqFileHint),false);});
 test('saved QQ file records are pruned by permission and length',()=>{const featureState={outbox:[],inbox:[],conversation:{},companionSoul:{},audits:[],mediaTasks:[],qqActions:[],qqFiles:[]};
  for(let i=0;i<260;i++)featureState.qqFiles.push({id:'k'+i,key:i%2?'private:12345':'private:99999'});
- const save=extract('saveFeatures',{featureState,retainInbox,keepFeatureRecord:key=>key==='private:12345',recordsAllowed:key=>key==='private:12345',writeAtomic(){},featureFile:'x',log(){}});
+ const save=extract('saveFeatures',{featureState,featureStateLoadFailed:false,featureStateLoadLogged:false,retainInbox,keepFeatureRecord:key=>key==='private:12345',recordsAllowed:key=>key==='private:12345',writeAtomic(){},featureFile:'x',log(){}});
  assert.equal(save(),true);
  assert.equal(featureState.qqFiles.every(r=>r.key==='private:12345'),true);
  assert.equal(featureState.qqFiles.length,130);
@@ -35,7 +35,7 @@ test('saving a busy inbox preserves unresolved work, order and only the permitte
  const expected=inbox.filter(row=>row.key===key&&row!==admitted[0]&&row!==ended[0]);
  const featureState={outbox:[],inbox,audits:[]};
  let snapshot;
- const save=extract('saveFeatures',{featureState,retainInbox,keepFeatureRecord:chat=>chat===key,recordsAllowed:chat=>chat===key,writeAtomic:(_file,state)=>{snapshot=JSON.stringify(state);},featureFile:'fixture',log(){}});
+ const save=extract('saveFeatures',{featureState,featureStateLoadFailed:false,featureStateLoadLogged:false,retainInbox,keepFeatureRecord:chat=>chat===key,recordsAllowed:chat=>chat===key,writeAtomic:(_file,state)=>{snapshot=JSON.stringify(state);},featureFile:'fixture',log(){}});
  assert.equal(save(),true);
  for(const row of [waiting,running,unknown])assert.ok(featureState.inbox.includes(row),row.status+' job disappeared');
  assert.deepEqual(featureState.inbox.map(row=>row.id),expected.map(row=>row.id));

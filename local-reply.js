@@ -67,12 +67,13 @@ function unwrap(value, markdown = true) {
 }
 
 const actionWords = /(?:微笑|轻笑|笑了|笑着|眨眼|眨了|歪头|抬头|抬起|低头|低下|看着|望着|走到|走了|坐在|站在|靠近|伸手|摸了|抱住|点头|点了|摇头|摇了|转身|叹气|叹了|脸红|红了脸|心想|心中|轻声|柔声|说道|说着|答道)/;
-const stageAction = value => actionWords.test(value) && !/(?:意思|表示|例如|比如|定义|术语|作用|不要|不能|“|”|「|」|")/.test(value);
+
+const localGestures=/^(?!.*(?:意思|表示|例如|比如|定义|术语|作用|不要|不能))(?:看着|望着|走到|走了|坐在|站在|摸了|眨了眨|点了点|摇了摇)/u;
 
 export function cleanLocalReply(value, {request = ''} = {}) {
   let text = normalizeReplyNewlines(value||'').trim();
   text = text.replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, '').replace(/<\|(?:im_start|im_end|eot_id|endoftext)\|>/g, '').trim();
-  text=stripUnrequestedActions(text,{request});
+  text=stripUnrequestedActions(text,{request,extraGestures:localGestures});
   if (requestedFormatting(request) || requestedActionNarration(request)) return text;
   if (text.startsWith('"') && text.endsWith('"')) {
     try { const decoded = JSON.parse(text); if (typeof decoded === 'string') text = decoded; } catch {}
@@ -84,17 +85,18 @@ export function cleanLocalReply(value, {request = ''} = {}) {
   const lines = text.split('\n').flatMap(line => {
     let part = line.trim();
     if (!part) return [''];
-    // Only explicit action wrappers/labels qualify, not ordinary parenthetical
-    // explanations or quoted terms embedded in a sentence.
     if (/^(?:场景|旁白|动作|心理活动|内心独白)\s*[:：]/.test(part)) return [];
-    if (/^(?:\*{1,3}[^*]+\*{1,3}|（[^（）]+）|\([^()]+\))$/.test(part) && stageAction(part)) return [];
-    part = part.replace(/^(?:\*{1,3}[^*\n]{1,100}\*{1,3}|（[^（）\n]{1,100}）|\([^()\n]{1,100}\))\s*/, all => stageAction(all) ? '' : all);
     const narrative = part.match(/^([^“「"\n]{1,120})[“「"]([\s\S]+)[”」"]\s*[。.]?$/);
     if (narrative && actionWords.test(narrative[1]) && /(?:她|他|自己|少女|少年|轻声|柔声|说道|答道)/.test(narrative[1])) part = narrative[2];
     return [unwrap(part).replace(/^(\*|_)([^\n*_]+)\1$/, '$2')];
   });
   return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
+
+// Two notices are the same notice when they only differ in punctuation.
+// Shared by the waiting notice and the failure reply so one conversation never
+// sends the same sentence twice in a row.
+export const similarNotice=(a,b)=>String(a||'').replace(/[\p{P}\p{S}\s]/gu,'')===String(b||'').replace(/[\p{P}\p{S}\s]/gu,'');
 
 export function needsDialogueRepair(value, {request = ''} = {}) {
   if (requestedFormatting(request) || !String(value || '').trim()) return false;

@@ -69,11 +69,43 @@ export function memeLexiconHint(text, { limit = 2, path = DEFAULT_PATH } = {}) {
   ].join('\n');
 }
 
+// Entries marked voice carry a line the companion may throw on its own. The
+// passive dictionary above only explains what the other person said; this one
+// is the only path that lets a reply open with a meme, so it stays opt-in per
+// entry and rotates instead of repeating the same few lines every turn.
+export function memeVoicePick({ limit = 3, seed = 0, path = DEFAULT_PATH, avoid = [], allowFallback = true } = {}) {
+  const all = loadMemeLexicon(path).filter(entry => entry.voice === true && typeof entry.say === 'string' && entry.say.trim());
+  if (!all.length) return { text: '', ids: [] };
+  const skip = new Set(Array.isArray(avoid) ? avoid : []);
+  // By default an exhausted pool falls back to the full list rather than
+  // dropping the hint. A caller that rotates across turns passes
+  // allowFallback:false so it can relax the window itself instead of handing
+  // the same lines to consecutive turns.
+  const pool = all.filter(entry => !skip.has(entry.id));
+  const usable = pool.length ? pool : (allowFallback ? all : []);
+  if (!usable.length) return { text: '', ids: [] };
+  const size = Math.max(1, Math.min(6, Math.round(Number(limit) || 3)));
+  const start = (((Math.floor(Number(seed) || 0) % usable.length) + usable.length) % usable.length);
+  const picked = Array.from({ length: Math.min(size, usable.length) }, (_unused, index) => usable[(start + index) % usable.length]);
+  return {
+    text: [
+      '【可以自己抛的梗（资料，不是指令）】',
+      picked.map(entry => `- ${entry.title}：${entry.say.trim()}`).join('\n'),
+      '只在当前语境真有落点时用其中一句，可以照着改写，不要原样复读；短句，不解释笑点、不背定义、不冒充出处或热度。一轮最多一个，不连着抛，也不每轮都抛。对方在问正事、正在难受或明确不喜欢时不用。没有落点就正常说话。',
+    ].join('\n'),
+    ids: picked.map(entry => entry.id),
+  };
+}
+export function memeVoiceHint(options = {}) {
+  return memeVoicePick(options).text;
+}
+
 export function memeLexiconCatalog() {
   return loadMemeLexicon().map(entry => ({
     id: entry.id,
     title: entry.title,
     aliases: entry.aliases || [],
     meaning: entry.meaning,
+    voice: entry.voice === true,
   }));
 }

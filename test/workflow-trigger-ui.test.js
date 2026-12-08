@@ -21,9 +21,9 @@ function localContext(workflows) {
   }}));
   const context = vm.createContext({
     esc, document: {querySelectorAll: () => rows}, localDefaultsDraft: {image: 'image-1', video: 'video-1'},
-    localWorkflowDraft: workflows, localImportMarkup: () => '',
+    localWorkflowDraft: workflows, localImportMarkup: () => '', localLoraViews: {},
   });
-  for (const name of ['localMapValue', 'localWorkflowMarkup', 'captureLocalWorkflows']) vm.runInContext(code(name), context);
+  for (const name of ['localMapValue', 'localLoraRows', 'localLoraRowOf', 'localWorkflowMarkup', 'captureLocalWorkflows']) vm.runInContext(code(name), context);
   return context;
 }
 
@@ -50,6 +50,29 @@ test('local image and video trigger words remain editable and survive capture/re
   context.localWorkflowDraft = captured;
   assert.match(context.localWorkflowMarkup(), /old_image/);
   assert.match(context.localWorkflowMarkup(), /old_video/);
+});
+
+test('detected LoRA nodes render as switches and keep their saved state through capture', () => {
+  const context = localContext([
+    {id: 'image-1', name: '图片', kind: 'image', file: 'image.json', output: {node: '2'}, inputs: {},
+      loras: [
+        {node: '77', classType: 'LoraLoaderModelOnly', label: '人物 LoRA', name: 'char.safetensors', strengths: {strength_model: 0.8}, switch: true, enabled: false, triggerWords: '鲸鱼娘'},
+        {node: '48', classType: 'ViggleTurboLora', label: '加速', name: 'turbo.safetensors', strengths: {}, switch: false, enabled: true, triggerWords: ''},
+      ]},
+    {id: 'chat-1', name: '聊天', kind: 'chat', file: 'chat.json', output: {node: '4'}, inputs: {}},
+  ]);
+  const markup = context.localWorkflowMarkup();
+  assert.match(markup, /LoRA 节点开关/);
+  assert.match(markup, /char\.safetensors/);
+  assert.equal((markup.match(/data-lora-switch/g) || []).length, 2);
+  assert.equal((markup.match(/data-lora-switch checked/g) || []).length, 1);
+  assert.match(markup, /<option value="false" selected>关闭<\/option>/);
+  assert.match(markup, /没有强度字段，不能开关/);
+  assert.equal((markup.match(/自动生效/g) || []).length, 1, 'only the LoRA without trigger words is marked automatic');
+  const captured = context.captureLocalWorkflows();
+  assert.equal(captured[0].loras[0].switch, true);
+  assert.equal(captured[0].loras[0].enabled, false);
+  assert.equal(captured[1].loras.length, 0);
 });
 
 test('RunningHub trigger words are visible near workflow name and captured for current entry', () => {

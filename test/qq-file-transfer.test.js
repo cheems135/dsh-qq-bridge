@@ -13,3 +13,17 @@ test('filename traversal cannot choose the download destination',async t=>{const
 test('simultaneous downloads reuse one platform fetch and altered bytes cannot be forwarded',async t=>{let gets=0;const f=fixture(t,{fetchImpl:async()=>{gets++;await new Promise(r=>setTimeout(r,10));return new Response('hello\n');}}),r=f.observe();const [a,b]=await Promise.all([f.service.download(r.id,f.c),f.service.download(r.id,f.c)]);assert.equal(a.file,b.file);assert.equal(gets,1);fs.writeFileSync(a.file,'changed');assert.throws(()=>f.service.file(r.id,f.c),/变化/);});
 test('cancelled or switched sessions do not commit a downloaded attachment',async t=>{const f=fixture(t,{fetchImpl:async()=>{f.disable();return new Response('hello\n');}}),r=f.observe();await assert.rejects(f.service.download(r.id,f.c),/改变/);assert.equal(f.rows[0].state,'failed');});
 test('legacy URL-only private notice downloads through real HTTP without exposing a signed URL to the model',async t=>{const server=createServer((_req,res)=>res.end('hello\n'));await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>server.close(r)));const f=fixture(t,{fetchImpl:fetch});const p=normalizeQqFileNotice({post_type:'notice',notice_type:'offline_file',user_id:'12345',file:{name:'legacy.txt',size:6,url:'http://127.0.0.1:'+server.address().port+'/file?token=private'}});const [record]=f.service.observe(p,f.c);assert.equal(JSON.stringify(f.service.list(f.c)).includes('token='),false);const result=await f.service.download(record.id,f.c);assert.equal(fs.readFileSync(result.file,'utf8'),'hello\n');assert.equal(f.calls.length,0);});
+
+test('file segment keeps the filename stored in file alongside file_id',t=>{
+ const f=fixture(t);const [r]=f.service.observe({user_id:'12345',message:[{type:'file',data:{file:'numbers.mp4',file_id:'platform-id',file_size:'6'}}]},f.c);assert.equal(r.name,'numbers.mp4');assert.equal(f.rows[0].fileId,'platform-id');
+});
+
+test('get_file local URL variant repairs legacy filename and reads verified platform bytes',async t=>{
+ const f=fixture(t,{request:async name=>{if(name!=='get_file')throw Error('URL backend unavailable');return {url:path.join(f.root,'platform.mp4'),file_name:'numbers.mp4'};}});fs.writeFileSync(path.join(f.root,'platform.mp4'),'hello\n');
+ const result=await f.service.download(f.observe('file','attachment').id,f.c);assert.equal(result.name,'numbers.mp4');assert.equal(fs.readFileSync(result.file,'utf8'),'hello\n');assert.equal(f.calls.length,2);
+});
+
+test('get_file file URL is accepted but arbitrary protocols are rejected',async t=>{
+ const {pathToFileURL}=await import('node:url');const f=fixture(t,{request:async name=>{if(name!=='get_file')throw Error('URL backend unavailable');return {url:pathToFileURL(path.join(f.root,'platform.txt')).href};}});fs.writeFileSync(path.join(f.root,'platform.txt'),'hello\n');assert.equal((await f.service.download(f.observe().id,f.c)).ok,true);
+ const g=fixture(t,{request:async()=>({url:'data:text/plain,hello'})});await assert.rejects(g.service.download(g.observe().id,g.c),/未提供可用/);
+});

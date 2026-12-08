@@ -23,7 +23,7 @@ export function parseVisualReaction(raw,{allowProse=true}={}){
  return result;
 }
 
-export function installVisualCompanion({ctx,browser,desktop,phone,audio,cacheDir,valid,busy,local,model,persona,deliver,notifyError=()=>{},transcribe,record,panelContext,platform='win32',runtime=()=>({}),nativeDesktop=null}={}){
+export function installVisualCompanion({ctx,bridgeWeb=ctx.get('webServer'),browser,desktop,phone,audio,cacheDir,valid,busy,local,model,persona,deliver,notifyError=()=>{},transcribe,record,panelContext,platform='win32',runtime=()=>({}),nativeDesktop=null}={}){
  const initialized=new Set(),history=new Map(),shared=new Map();
  const desktopCompanion=nativeDesktop||createDesktopCompanion({getCacheDir:()=>cacheDir,platform,valid:c=>valid(c,{target:'screen'}),onWindowClosed:c=>{const s=manager.list().find(s=>s.key===c.key&&s.accountId===c.accountId&&s.personaId===c.personaId);if(s&&s.status!=='stopped')manager.control(c.key,'stop');}});
  const liveHearing=createLiveHearing({valid:c=>manager.authorizes(c),busy:c=>busy?.(c)===true,recognize:async(chunk,context)=>{
@@ -101,7 +101,7 @@ export function installVisualCompanion({ctx,browser,desktop,phone,audio,cacheDir
    if(platform!=='win32')throw Error('请在手机 QQ 桥接的陪看面板连接安卓悬浮球，再选择要共享的应用');
    if(!valid(context,{target:'screen'}))throw Error('当前账号或桌面观察权限已关闭');
    if(args.action==='close-window'){const current=manager.list().find(s=>s.key===context.key);if(current&&current.accountId===context.accountId&&current.personaId===context.personaId)manager.control(context.key,'stop');desktopCompanion.closeWindow(context.key);return {ok:true};}
-   const port=Number(ctx.get('webServer')?.port);
+   const port=Number(bridgeWeb?.port);
    if(!Number.isInteger(port)||port<1||port>65535)throw Error('本机插件服务尚未就绪，暂时无法打开悬浮窗');
    return desktopCompanion.open({baseUrl:'http://127.0.0.1:'+port,key:context.key,context}).then(window=>({ok:true,window,started:false,note:'悬浮窗已打开；尚未开始识屏，可在窗口选择来源并启动，或继续调用start指定来源'}));
   }
@@ -123,7 +123,7 @@ export function installVisualCompanion({ctx,browser,desktop,phone,audio,cacheDir
   return manager.control(context.key,args.action||'status');
  }
  const mobileOverlay=createMobileOverlayBridge({panelContext,valid,command,list:()=>manager.list(),transcribe,platform});
- const server=ctx.get('webServer');
+ const server=bridgeWeb;
  if(server&&platform!=='win32')ctx.effect(()=>server.register({kind:'exact',path:'/im-bridge/mobile-overlay.apk',handler:serveMobileOverlayApk}));
  if(server)ctx.effect(()=>server.register({kind:'exact',path:'/im-bridge/visual-session',handler(req,res){
   const send=(code,value)=>{res.writeHead(code,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});res.end(JSON.stringify(value));};

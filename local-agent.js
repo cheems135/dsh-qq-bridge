@@ -27,6 +27,27 @@ const PARAMETERS = Object.freeze({
 
 const KIND = Object.freeze({speech: 'speech', image: 'image', video: 'video'});
 
+function localFailureFacts(receipts,failures,messages){
+  const recent=messages.filter(row=>row.role==='user'&&!row._localReceipt).slice(-1).map(row=>({role:row.role,text:textContent(row.content)}));
+  const outcomes=failures.map(row=>failureFacts({kind:row.routedTool||row.tool,stage:row.deliveryUnknown||row.errorPhase==='unknown'?'unknown':'failed',error:row.error}));
+  const primary=outcomes.find(row=>row.stage==='unknown')||outcomes.at(-1);
+  const facts=failureFacts({...primary,request:recent.at(-1)?.text,recent});
+  if(outcomes.length>1)facts.failures=outcomes.map(({kind,stage,error})=>({kind,stage,error}));
+  const later=receipts.slice(receipts.indexOf(failures[0])+1);
+  const artifacts=[];
+  for(const row of later){
+    if(!row.ok||row.informational||row.duplicate)continue;
+    const tool=row.routedTool||row.tool,data=row.data?.data||row.data;
+    if(tool==='bridge_drawing'&&data?.substantive===true&&data.strokes>0&&/\.png$/i.test(data.file)&&/\.svg$/i.test(data.sourceFile)){
+      artifacts.push({tool,title:failureFacts({request:data.title}).request.slice(0,80),strokes:data.strokes,result:'手绘画布已在本地导出 PNG。'});
+    }else if(KIND[tool]&&row.files?.length){
+      artifacts.push({tool,result:'已取得这种媒体的本地文件。'});
+    }
+  }
+  if(artifacts.length)facts.laterArtifacts=artifacts;
+  return facts;
+}
+
 function stable(value) {
   if (Array.isArray(value)) return '[' + value.map(stable).join(',') + ']';
   if (value && typeof value === 'object') {
@@ -303,6 +324,7 @@ export function createLocalAgent({model,continueAcrossBudgets=false,onCheckpoint
       const attachments = [];
       const seen = new Set();
       const failedCalls = new Map();
+      const writeReceipts = new Map();
       const rejectedCalls=new Map(),discoveryCalls=new Map();let searchRetried=false;
       let mediaCount = 0;
       let toolCalls = 0;
@@ -390,8 +412,18 @@ export function createLocalAgent({model,continueAcrossBudgets=false,onCheckpoint
           receipts.push(receipt);
           return receipt;
         }
-        const key = callKey(name, args);
+        const write = tool.writeIdentity?.(args);
+        const key = callKey(name, write ?? args);
+        if (write && writeReceipts.has(key)) {
+          const receipt = {...writeReceipts.get(key), duplicate:true};
+          receipts.push(receipt);
+          return receipt;
+        }
         if(name==='bridge_tools'&&['schema','list'].includes(args.action)){const count=(discoveryCalls.get(key)||0)+1;discoveryCalls.set(key,count);if(count>2)throw Error('相同工具目录或参数说明已读取两次，仍未实际调用；已停止本轮空转。');}
+        if(KIND[name]&&unresolvedLocalReceipts(receipts).some(row=>row.tool===name&&(row.deliveryUnknown||row.errorPhase==='unknown'))){
+          const receipt={tool:name,ok:false,rejected:true,deliveryUnknown:true,error:'上一笔同类媒体提交的结果未核实，本轮没有再次提交。',at:Date.now()};
+          receipts.push(receipt);return receipt;
+        }
         if(failedCalls.has(key))throw Error('同一工具及参数已经实际失败，已停止重复尝试：'+failedCalls.get(key));
         if (seen.has(key) && tool.repeatable !== true) {
           const receipt = {tool: name, ok: false, error: '同一轮重复的 tool + args 已拒绝，没有再次执行', duplicate: true, at: Date.now()};
@@ -415,7 +447,7 @@ export function createLocalAgent({model,continueAcrossBudgets=false,onCheckpoint
             if(name==='bridge_tools'&&args.action==='list'&&Array.isArray(result?.tools)){const known=new Set(result.tools.map(t=>t.name));result={...result,tools:[...result.tools,...Object.entries(available).filter(([n,t])=>n!=='bridge_tools'&&n.startsWith('bridge_')&&t.kind==='data'&&!known.has(n)).map(([name,t])=>({name,description:String(t.description||'').slice(0,140)}))]};}
             throwIfAborted();
             if(name==='bridge_search'||name==='bridge_tools'&&args.action==='call'&&args.name==='bridge_search')result=checkSearchEvidence(result,name==='bridge_search'?args.query:args.arguments?.query);
-            if (result?.ok === false) throw new Error(String(result.error || '工具没有完成'));
+            if (result?.ok === false) throw Object.assign(new Error(String(result.error || '工具没有完成')), {deliveryUnknown:result.deliveryUnknown === true || result.status === 'unknown'});
             if (mediaTool && !attachmentRows(result,name).length) throw new Error('工具没有返回可发送的真实附件');
             if (!mediaTool && result == null) throw new Error('工具没有返回结果');
             return result;
@@ -439,14 +471,16 @@ export function createLocalAgent({model,continueAcrossBudgets=false,onCheckpoint
             at: Date.now(),
           };
           receipts.push(receipt);
+          if (write) writeReceipts.set(key,receipt);
           trace('returned',args,{result:receipt});report({phase:'tool_done',tool:name,ok:true});
           return receipt;
         } catch (error) {
           failedCalls.set(key,String(error?.message||error).slice(0,180));
-          trace(signal?.aborted?'cancelled':'failed',args,{error:String(error?.message||error),...(error.evidence?{result:{ok:false,relevance:error.evidence}}:{})});
+          trace(error?.deliveryUnknown?'unknown':signal?.aborted?'cancelled':'failed',args,{error:String(error?.message||error),...(error.evidence?{result:{ok:false,relevance:error.evidence}}:{})});
           throwIfAborted();
           const receipt = {invocationId,tool: name,...(name==='bridge_tools'&&args.action==='call'?{routedTool:String(args.name||'')}:{}), ok: false, error: String(error?.message || error).slice(0, 500), errorCode:String(error?.code||''),errorPhase:String(error?.phase||''),deliveryUnknown:error?.deliveryUnknown===true,at: Date.now()};
           receipts.push(receipt);
+          if (write && error.deliveryUnknown) writeReceipts.set(key,receipt);
           report({phase:'tool_done',tool:name,ok:false,error:receipt.error});
           if(error.code==='SEARCH_UNRELATED'&&!searchRetried){const query=name==='bridge_search'?args.query:args.arguments?.query,retry=quotedSearchRetry(query);if(retry){searchRetried=true;report({phase:'repair',reason:'search-relevance',tool:'bridge_search'});return execute(name,name==='bridge_search'?{...args,query:retry}:{...args,arguments:{...args.arguments,query:retry}});}}
           return receipt;
@@ -667,23 +701,20 @@ export function createLocalAgent({model,continueAcrossBudgets=false,onCheckpoint
         let failureExplained=false;
         const failures=unresolvedLocalReceipts(receipts);
         if(failures.length){
-          const failed=failures.at(-1);
-          // Explain only from the failed receipt, with its outcome echoed for
-          // validation. A draft and one factual review; no tool or generation retry.
-          {
-            const facts=failureFacts({kind:failed.tool,stage:failed.deliveryUnknown||failed.errorPhase==='unknown'?'unknown':'failed',error:failed.error,recent:conversation.filter(row=>row.role==='user'&&!row._localReceipt).slice(-1).map(row=>({role:row.role,text:textContent(row.content)}))});
-            const explanation=await explainFailure({facts,signal,complete:async(rule,input,signal)=>{
-              const response=normalizeModelResponse(await model({messages:[{role:'system',content:rule},{role:'user',_localReceipt:true,content:JSON.stringify({...JSON.parse(input),personaStyle:JSON.parse(input).review?'':conversation.filter(row=>row.role==='system').map(row=>textContent(row.content)).join('\n')})}],tools:[],protocol:rule,signal,purpose:'failure-explanation',onProgress:report}));
-              return response.toolCalls.length?'':response.content;
-            }});
-            throwIfAborted();text=explanation.text;
-          }
+          const facts=localFailureFacts(receipts,failures,messages);
+          const hasDrawingAfterImageFailure=failures.length===1&&facts.kind==='image'&&facts.stage==='failed'&&facts.laterArtifacts?.some(row=>row.tool==='bridge_drawing');
+          const explanation=await explainFailure({facts,draft:hasDrawingAfterImageFailure?text:'',signal,complete:async(rule,input,signal)=>{
+            if(facts.laterArtifacts||facts.failures)rule+=' 对照 request、各项失败或结果未知的回执及 laterArtifacts。另一个作品只证明所列方式取得了本地产物，不证明指定服务、其他媒介或另一件事已完成，也不证明 QQ 已发送、送达或对方看过。保留与事实相符的原话。';
+            const response=normalizeModelResponse(await model({messages:[{role:'system',content:rule},{role:'user',_localReceipt:true,content:JSON.stringify({...JSON.parse(input),personaStyle:JSON.parse(input).review?'':conversation.filter(row=>row.role==='system').map(row=>textContent(row.content)).join('\n')})}],tools:[],protocol:rule,signal,purpose:'failure-explanation',onProgress:report}));
+            return response.toolCalls.length?'':response.content;
+          }});
+          throwIfAborted();text=explanation.text;
           failureExplained=!!text;
         }
         if(needsExecutionRepair(text,receipts)){
           if(executionRepaired||round===maxToolRounds)throw Error('模型声称媒体正在生成，但本轮没有实际工具任务；这句虚构进度未发送。');
           executionRepaired=true;report({phase:'repair',reason:'unverified-media'});
-          conversation.push({role:'assistant',content:normalized.content||''},{role:'user',_localReceipt:true,content:'【执行事实核对】本轮尚未执行你所说的媒体任务，不能声称正在渲染、排队或合成。如果当前人类请求明确要媒体，使用本轮真实工具；指代不明确时按人设自然确认要发什么。不重做已经成功或实际失败的操作，只依据真实回执说明结果。'});
+          conversation.push({role:'assistant',content:normalized.content||''},{role:'user',_localReceipt:true,content:'【执行事实核对】这轮没有你刚才说的媒体执行或送达回执。按已有事实重新接话；只有实际操作的结果才能作为进度。'});
           continue;
         }
         if (needsReplyRepair(text)) {

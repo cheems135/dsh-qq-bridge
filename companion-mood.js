@@ -9,7 +9,7 @@ export function moodState(v={},now=Date.now(),config={}){
   const c=moodConfig(config),elapsed=Math.max(0,now-(Number(v.updatedAt)||now)),fade=Math.pow(.5,elapsed/(c.halfLifeHours*3600000));
   const score=Number.isFinite(Number(v.score))?Math.min(90,Math.max(35,Number(v.score))):65;
   const dims=Object.fromEntries(MOOD_DIMS.map(k=>[k,Math.round((Math.min(100,Math.max(0,Number(v.dims?.[k])||0)))*fade*10)/10]));
-  return{score:Math.round((65+(score-65)*fade)*10)/10,dims,updatedAt:now,lastJudgedAt:Number(v.lastJudgedAt)||0,turns:Math.max(0,Number(v.turns)||0),event:v.event||null,consumed:String(v.consumed||''),saidAt:(v.saidAt||[]).filter(t=>now-t<86400000).slice(-20),timeline:(v.timeline||[]).slice(-30)};
+  return{score:Math.round((65+(score-65)*fade)*10)/10,dims,updatedAt:now,lastJudgedAt:Number(v.lastJudgedAt)||0,turns:Math.max(0,Number(v.turns)||0),event:v.event||null,consumed:String(v.consumed||''),delivered:String(v.delivered||''),saidAt:(v.saidAt||[]).filter(t=>now-t<86400000).slice(-20),timeline:(v.timeline||[]).slice(-30)};
 }
 export function shouldJudgeMood(v,words,config={}){
  const c=moodConfig(config),text=String(words||'').trim();
@@ -43,13 +43,19 @@ export function applyMood(v,raw,words,{now=Date.now(),config={}}={}){
   state.event=event;state.timeline=[...state.timeline,event].slice(-30);
   return{state,accepted:true};
 }
+// A small wobble between two close dimensions must not swap the whole
+// delivery tone. The delivered mood only changes when another dimension leads
+// it by this margin, so a single insult does not jump straight to anger.
+export const MOOD_SWITCH_MARGIN=3;
 export function moodDelivery(v,{now=Date.now(),config={}}={}) {
   const state=moodState(v,now,config);if(!moodConfig(config).enabled)return{emotion:'auto',tone:''};
   const ranked=MOOD_DIMS.map(k=>[k,state.dims[k]]).sort((a,b)=>b[1]-a[1]);
   if(ranked[0][1]<2&&Math.abs(state.score-65)<3)return{emotion:'auto',tone:''};
-  const kind=ranked[0][1]>=2?ranked[0][0]:state.score>65?'happy':'sad';
+  let kind=ranked[0][1]>=2?ranked[0][0]:state.score>65?'happy':'sad';
+  const previous=state.delivered;
+  if(previous&&previous!==kind&&MOOD_DIMS.includes(previous)&&(state.dims[kind]||0)-(state.dims[previous]||0)<MOOD_SWITCH_MARGIN)kind=previous;
   const tone={happy:'有一点开心，接话轻快',calm:'放松平和，表达从容',sweet:'亲近柔和，可以自然俏皮',heartache:'关切心疼，温柔接住对方的话',worry:'有些担心，关心但不反复追问',sad:'有点低落，语气收一点',jealous:'有语境的醋意，按性格表达',angry:'有些生气，可以直说分歧，不强装愉快',curious:'对具体问题感兴趣，想继续弄明白',excited:'有新鲜的兴奋感，表达轻快',disappointed:'有些失落，表达收敛但不必讨好',relieved:'缓过来一点，语气放松',proud:'对真实进展有些得意',bored:'有点无聊，可以找新的兴趣或安静一会儿'}[kind];
-  return{emotion:({happy:'happy',calm:'natural',sweet:'happy',heartache:'gentle',worry:'gentle',sad:'sad',jealous:'jealousy',angry:'angry',curious:'curiosity',excited:'excited',disappointed:'sad',relieved:'relieved',proud:'smug',bored:'boredom'})[kind],tone};
+  return{emotion:({happy:'happy',calm:'natural',sweet:'happy',heartache:'gentle',worry:'gentle',sad:'sad',jealous:'jealousy',angry:'angry',curious:'curiosity',excited:'excited',disappointed:'sad',relieved:'relieved',proud:'smug',bored:'boredom'})[kind],tone,kind};
 }
 export function moodContinuity(v,{now=Date.now(),config={},publicContext=false}={}){
  const state=moodState(v,now,config);if(!moodConfig(config).enabled)return '';
@@ -81,7 +87,9 @@ function revisitsMood(words){
 export function consumeMoodHint(v,{now=Date.now(),config={},contextOnly=false,publicContext=false,turnWords}={}){
   const state=moodState(v,now,config),c=moodConfig(config),e=state.event;
   if(!c.enabled)return{state,text:''};
-  const tone=moodDelivery(state,{now,config}).tone;
+  // A mood that faded back to neutral must not keep holding its old tone, or a
+  // small new feeling would be delivered as the stale one.
+  const delivery=moodDelivery(state,{now,config}),tone=delivery.tone;state.delivered=delivery.kind||'';
   const baseline=tone?'【当前情绪底色】'+tone+'。自然体现在措辞和节奏里，按当前事情决定表达强弱，不重复旧事，也不因为切到群聊就重置心情。':'';
   // A cause may inform the next choice without being spoken aloud. Changing
   // topics is not a reason to erase it; public projections remain redacted.

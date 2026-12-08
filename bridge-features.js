@@ -7,6 +7,10 @@ import {gunzipSync, inflateSync, brotliDecompressSync} from 'node:zlib';
 import {publicForumReplies,tiebaReplies} from './tieba-discussion.js';
 
 export const chatKeyValid = key => /^(private|group):\d{5,20}$/.test(String(key));
+// QQ cards keep their artwork in plain image fields; the openable page address
+// lives elsewhere and is often missing or an in-app mqqapi:// jump.
+const CARD_IMAGE_ORDER = ['preview','cover','coverurl','poster','pic','picurl','imageurl','imgurl','thumburl','thumbnail','icon','logo','headimg','avatar'];
+const CARD_IMAGE_KEYS = new Set(CARD_IMAGE_ORDER);
 export const messageIdValid = id => /^-?\d{1,24}$/.test(String(id));
 export const textHash = value => createHash('sha256').update(String(value).normalize('NFKC').replace(/\s+/g,'').toLowerCase()).digest('hex');
 export function decodeEntities(value) {
@@ -66,6 +70,10 @@ export function extractIncoming(message, selfId='') {
       if(type==='json')try{obj=JSON.parse(raw)}catch{try{obj=JSON.parse(decodeEntities(raw))}catch{obj={}}}
       const values={}; const structural=[]; let visited=0;
       function walk(node,depth=0){if(!node||typeof node!=='object'||depth>10||visited++>500)return;for(const[k,v]of Object.entries(node)){const key=k.toLowerCase().replace(/[_-]/g,'');if(typeof v==='string'||typeof v==='number'){if(!values[key]&&String(v).trim())values[key]=decodeEntities(v).trim();}else{structural.push(key);walk(v,depth+1)}}}walk(obj);
+      const imageValues={}; let imageVisited=0;
+      function walkImages(node,depth=0){if(!node||typeof node!=='object'||depth>10||imageVisited++>500)return;for(const[k,v]of Object.entries(node)){const key=k.toLowerCase().replace(/[_-]/g,'');if(typeof v==='string'||typeof v==='number'){const value=decodeEntities(String(v)).trim();if(CARD_IMAGE_KEYS.has(key)&&/^https?:\/\/\S+$/i.test(value)&&!imageValues[key])imageValues[key]=value;}else walkImages(v,depth+1);}}
+      walkImages(obj);
+      const cardImages=[];for(const key of CARD_IMAGE_ORDER){const value=imageValues[key];if(value&&!/\.(?:mp4|m4v|mov|webm|mp3|m4a|ogg|wav|amr|silk)(?:[?#]|$)/i.test(value)&&!cardImages.includes(value))cardImages.push(value);}
       const pick=(...names)=>names.map(k=>values[k]).find(Boolean)||'';
       let title=pick('title','songname','videotitle','trackname','name','prompt').slice(0,240);
       let description=pick('desc','summary','detail1','description','content').slice(0,600);
@@ -92,7 +100,7 @@ export function extractIncoming(message, selfId='') {
       if(kind==='music'&&!author&&description&&description!==title)author=description.slice(0,160);
       if(type==='music'&&!platform)platform=({qq:'QQ 音乐',163:'网易云音乐',custom:'自定义音乐'})[String(data.type)]||String(data.type||'');
       const mediaId=String(data.id||'').slice(0,100);
-      const card={type,kind,title,description,author,platform,duration,mediaId,...(target?{url:target}:{}),...(kind==='music'&&pick('musicurl','audiourl','playurl')?{audioUrl:pick('musicurl','audiourl','playurl')}: {})};cards.push(card);
+      const card={type,kind,title,description,author,platform,duration,mediaId,app:String(obj?.app||'').slice(0,80),view:String(obj?.view||'').slice(0,80),...(cardImages.length?{images:cardImages.slice(0,3)}:{}),...(target?{url:target}:{}),...(kind==='music'&&pick('musicurl','audiourl','playurl')?{audioUrl:pick('musicurl','audiourl','playurl')}: {})};cards.push(card);
       texts.push('[分享卡片] '+[title,author&&'作者/歌手：'+author,description!==author&&description].filter(Boolean).join(' · '));
     }
   }
@@ -108,9 +116,15 @@ export function describeSharedCard(card) {
   if(card.duration)lines.push('标注时长：'+card.duration);
   if(card.description&&card.description!==card.author)lines.push('卡片简介：'+card.description);
   if(card.mediaId&&!card.title)lines.push('平台作品编号：'+card.mediaId+'（尚未取得作品名称）');
+  const openable=typeof card.url==='string'&&/^https?:\/\//i.test(card.url);
+  if(openable)lines.push('可打开的网页地址：'+card.url);
+  else if(card.url)lines.push('可打开的网页地址：没有。卡片只带 QQ 客户端内部跳转（'+String(card.url).slice(0,160)+'），桥接无法打开它，也读不到它的正文。');
+  else lines.push('可打开的网页地址：没有。这张卡片没有提供任何网页地址，桥接无法打开它，上面这些就是全部文字资料。');
+  if(/channel|guild|频道/i.test([card.app,card.view,card.platform].filter(Boolean).join(' ')))lines.push('卡片类型：QQ 频道内容。频道帖子和视频通常需要登录，也没有公开视频流，桥接读不到频道正文，解码不了频道视频的画面与声音。');
   if(card.kind==='music')lines.push('能力边界：只取得卡片和网页文字，没有播放或分析音频，不能声称听过旋律、演唱或音色。');
   else if(card.kind==='video')lines.push('能力边界：只取得卡片和网页文字，没有解码视频画面或声音，不能声称看过视频。');
-  else lines.push('能力边界：卡片标题和简介不等于网页全文；如分享的是视频或音乐，未分析媒体本体。');
+  else if(openable)lines.push('能力边界：卡片标题和简介不等于网页全文；如分享的是视频或音乐，未分析媒体本体。');
+  else lines.push('能力边界：没有网页正文可读；卡片内若是视频、语音或图片，未分析其本体，不能声称看过或听过。');
   return lines.join('\n');
 }
 export function describeSharedLink(link) {
@@ -257,6 +271,14 @@ function backupMessage(row) {
   const value = {time:Number(row.time),chat:row.chat,dir:row.dir,text:String(row.text||'').slice(0,20000)};
   for (const field of ['accountId','personaId','messageId','localId','speakerId','speakerName','historyEventId']) {
     if (['string','number'].includes(typeof row[field]) && String(row[field])) value[field]=String(row[field]).slice(0,160);
+  }
+  if(Number.isInteger(row.batchOrder)&&row.batchOrder>=0&&row.batchOrder<100)value.batchOrder=row.batchOrder;
+  if(row.dir==='out'){
+    if(['sent','failed','cancelled','queued','sending','unknown'].includes(row.delivery))value.delivery=row.delivery;
+    if(row.deliveryRole==='progress')value.deliveryRole='progress';
+    if(Number.isSafeInteger(row.verification?.acceptedAt)&&row.verification.acceptedAt>0)value.verification={acceptedAt:row.verification.acceptedAt};
+    else if(row.delivery==='sent'&&Number.isSafeInteger(row.shareContext?.deliveredAt)&&row.shareContext.deliveredAt>0)value.shareContext={deliveredAt:row.shareContext.deliveredAt};
+    else if(row.delivery==='sent'&&(!row.verification?.state||row.verification.state==='observed')&&Number.isSafeInteger(row.verification?.checkedAt)&&row.verification.checkedAt>0)value.verification={checkedAt:row.verification.checkedAt,...(row.verification.state?{state:row.verification.state}:{})};
   }
   if(typeof row.userText==='string')value.userText=row.userText.slice(0,20000);
   if(row.retracted===true)value.retracted=true;

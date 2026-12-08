@@ -1,3 +1,4 @@
+import {routineQuestionActivity,routineFollowupDenial} from '../conversation-timing.js';
 import {naturalBubbleParts,normalizeReplyNewlines,stickerMessageGroups,QQ_LINE_BREAK_RULE} from '../chat-bubbles.js';
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {randomUUID} from 'node:crypto';
 import {cleanOutgoingText,qqParagraphGroups,deliveryFingerprint,existingDelivery} from '../qq-reliability.js';
@@ -10,8 +11,8 @@ import {BRIEF_RULES,briefExpression} from '../prompt-budget.js';
 import {mobileRule} from '../mobile-prompt.js';
 import {NATURAL_PARAGRAPH_RULE,cleanGeneratedReplyDividers,requestsLiteralText} from '../local-reply.js';
 const source=readFileSync(new URL('../index.js',import.meta.url),'utf8');
-function extract(name,deps){const start=source.search(new RegExp('^  function '+name+'\\(','m'));for(let end=source.indexOf('}',start);end>=0;end=source.indexOf('}',end+1)){let fn;try{fn=Function(...Object.keys(deps),'return ('+source.slice(start,end+1)+');');}catch(error){if(error instanceof SyntaxError)continue;throw error;}return fn(...Object.values(deps));}throw Error('Function not found');}
-function fixture({saveOk=true,deny=()=>'',audit=null}={}){const featureState={outbox:[],proactiveContacts:[]};let saves=0,flushes=0;const deps={qqParagraphGroups,cleanOutgoingText,deliveryFingerprint,existingDelivery,deliveryCommitmentId,featureState,settings:{activeAccountId:'a'},stripUnrequestedActions:v=>v,lifeExecution:null,calendarMeta:()=>({}),activePersona:()=>({id:'p'}),deliveryScopeCurrent:()=>true,personaContextIdentity:()=> 'v',calendarSafeText:v=>v,groupStopped:()=>false,auditById:()=>audit,noteDeliveryIssue:()=>{},recipientDenial:deny,recordsAllowed:()=>true,wrongOwnerAddress:()=>false,privateInitiativeAllowed:()=>true,randomUUID,stopped:false,accountPaused:false,proactiveCheck:()=>'',reserveProactive:()=>{},proactiveIncoming:()=>0,log:()=>{},saveFeatures:()=>{saves++;return saveOk;},logDelivery:()=>{},flushOutbox:()=>{flushes++;}};
+function extract(name,deps){const start=source.search(new RegExp('^  (?:async )?function '+name+'\\(','m'));for(let end=source.indexOf('}',start);end>=0;end=source.indexOf('}',end+1)){let fn;try{fn=Function(...Object.keys(deps),'return ('+source.slice(start,end+1)+');');}catch(error){if(error instanceof SyntaxError)continue;throw error;}return fn(...Object.values(deps));}throw Error('Function not found');}
+function fixture({saveOk=true,deny=()=>'',audit=null}={}){const featureState={outbox:[],proactiveContacts:[]};let saves=0,flushes=0;const deps={routineQuestionActivity,routineFollowupDenial,operationContext:()=>[],qqParagraphGroups,cleanOutgoingText,deliveryFingerprint,existingDelivery,deliveryCommitmentId,featureState,settings:{activeAccountId:'a'},stripUnrequestedActions:v=>v,lifeExecution:null,calendarMeta:()=>({}),activePersona:()=>({id:'p'}),deliveryScopeCurrent:()=>true,personaContextIdentity:()=> 'v',calendarSafeText:v=>v,groupStopped:()=>false,auditById:()=>audit,noteDeliveryIssue:()=>{},recipientDenial:deny,recordsAllowed:()=>true,wrongOwnerAddress:()=>false,privateInitiativeAllowed:()=>true,randomUUID,stopped:false,accountPaused:false,proactiveCheck:()=>'',reserveProactive:()=>{},proactiveIncoming:()=>0,log:()=>{},saveFeatures:()=>{saves++;return saveOk;},logDelivery:()=>{},flushOutbox:()=>{flushes++;}};
  const queue=extract('queueOutgoing',deps);return {queue,featureState,deps,get saves(){return saves;},get flushes(){return flushes;}};}
 const chat={key:'private:12345',kind:'private',chatId:'12345',turnKind:'user',deliveryKey:'local:turn-1'};
 test('persisted QQ queue and chat history associate B’s reply and A’s wait notice with their own inputs across restart',()=>{
@@ -89,13 +90,15 @@ test('paragraph endings, decimal punctuation and inline code preserve the origin
 
 function sender(h,{isDesktop,plainText=false,maxBubbles=1}){
  const errors=[];
- const parse=extract('burstSegments',{settings:{stickerDisabled:[]},FACE_IDS:{},resolveSticker:()=>'/fixture/happy.png',randomSticker:()=>'/fixture/happy.png',stickersInGroup:()=>[],log:()=>{}});
+ const stickerHost={settings:{...h.deps.settings,stickerDisabled:[]},FACE_IDS:{},resolveSticker:()=>'/fixture/happy.png',randomSticker:()=>'/fixture/happy.png',stickersInGroup:()=>[],log:()=>{}};
+ const parse=extract('burstSegments',stickerHost);
+ const rankedStickerBurst=extract('rankedStickerBurst',{...stickerHost,activePersona:h.deps.activePersona,burstSegments:parse});
  const start=source.indexOf('function renderForChat('),end=source.indexOf('\n}',start)+2;
  const renderForChat=Function('normalizeReplyNewlines','requestsLiteralText','return ('+source.slice(start,end)+')')(normalizeReplyNewlines,requestsLiteralText);
  const deps={...h.deps,chats:new Map(),state:{chats:{}},isDesktop,completeMediaReply:v=>v,directMediaIntent:()=>null,
   explicitlyRequestsImage:()=>false,removeDuplicatePassages:v=>v,imageFirstReply:v=>v,cfg:{plainText},
   companionSettings:()=>({maxBubbles}),naturalBubbleParts,cleanGeneratedReplyDividers,renderForChat,
-  burstSegments:parse,stickerMessageGroups,sendSegments:h.queue,setTimeout:fn=>queueMicrotask(fn),replyDeliveryFailure:(_chat,error)=>errors.push(error)};
+  burstSegments:parse,rankedStickerBurst,stickerMessageGroups,sendSegments:h.queue,setTimeout:fn=>queueMicrotask(fn),replyDeliveryFailure:(_chat,error)=>errors.push(error)};
  const persistTextBubbles=extract('persistTextBubbles',{...deps,queueOutgoing:h.queue,markReplyDelivery:()=>{}});
  return {send:extract('sendTextNow',{...deps,persistTextBubbles}),errors};
 }
@@ -195,4 +198,22 @@ test('phone batch write failure marks both proactive bubbles failed without flus
  assert.equal(h.featureState.outbox.length,2);
  assert.ok(h.featureState.outbox.every(j=>j.status==='failed'));
  assert.equal(h.flushes,0);
+});
+
+for(const isDesktop of [true,false])test(`actual ${isDesktop?'PC':'phone'} proactive delivery keeps the full share through paragraph splitting and outbox rechecks`,async()=>{
+ const draft='我刚录到一声鸟叫。\n醒了吗？';
+ const lastUser={role:'user',text:'我要去睡觉了',at:Date.now()-2*3600000};
+ const h=fixture();
+ const check=extract('proactiveCheck',{...h.deps,proactiveDenial:()=>'',operationContext:()=>[lastUser]});
+ const queue=extract('queueOutgoing',{...h.deps,proactiveCheck:check});
+ const {send,errors}=sender({...h,queue,deps:{...h.deps,operationContext:()=>[lastUser]}},{isDesktop});
+ const actor={...chat,turnKind:'proactive',mediaIntentHandled:true};
+ await send(actor,draft);
+ assert.deepEqual(errors,[]);
+ const jobs=h.featureState.outbox;
+ assert.deepEqual(jobs.map(job=>job.segments[0].data.text),draft.split('\n'));
+ for(const job of jobs)assert.equal(check(JSON.parse(JSON.stringify(job))),'','same classification after outbox reload');
+ assert.match(check({...jobs.at(-1),routineQuestion:undefined}),/未要求追问/,'a standalone follow-up by itself is held');
+ lastUser.at-=7*86400000;
+ assert.equal(check({...jobs.at(-1),routineQuestion:undefined}),'','undelivered draft is checked against the current clock');
 });

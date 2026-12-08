@@ -234,7 +234,7 @@ test('an audit left queued does not replay an old message when its outbox reply 
 test('a OneBot login reply or first event starts recovery once for the current socket and receiver', async()=>{
   const body=source.match(/^  function connectSocket\(\) \{[\s\S]*?^  \}/m)[0];
   const sockets=[],requests=[],effects=[],heartbeats=[];
-  const deps={deviceSync:null, cfg:{wsUrl:'ws://fixture'}, settings:{activeAccountId:'profile'},qzoneSessionManager:null,
+  const deps={localLoginTarget:()=>null,deviceSync:null, cfg:{wsUrl:'ws://fixture'}, settings:{activeAccountId:'profile'},qzoneSessionManager:null,
     featureState:{outbox:[]},bindQueuedSenders,saveFeatures:()=>true,
     setTimeout:()=>({unref(){}}),setInterval:fn=>heartbeats.push(fn),clearTimeout(){},clearInterval(){},pendingCalls:new Map(),
     log(){},captureQQRuntime(){},armDeliveryVerification(){},flushOutbox(){},observeRecipientReply(){},handlePayload(){},requeueSupersededAdmissions:()=>0,

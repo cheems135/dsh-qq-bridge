@@ -17,7 +17,7 @@ import {createBridgeIssues,unresolvedLocalReceipts} from './bridge-issues.js';
 import {selectLocalVoice,voiceServiceState,serviceVoices,requestLocalSpeech,releaseVoiceService} from './local-voice.js';
 import {prepareLocalImagePrompt,assertReferenceInput,localImageReferenceMode,explicitlyRequiresReference} from './local-image-prompt.js';
 import {imageParameters} from './image-api-contract.js';
-import {createInvocationJournal,invocationKind} from './invocation-journal.js';
+import {createInvocationJournal,invocationKind,maintenanceInvocation,maintenanceJournalEvent} from './invocation-journal.js';
 import {understandLocalTurn,withLocalReading} from './local-understanding.js';
 // Local AI gateway, independent of DSH. It exposes an ordinary OpenAI-compatible
 // chat endpoint plus the bridge-only /v1/local/turn agent endpoint.
@@ -31,12 +31,12 @@ import {localErrorDetail} from './local-transport.js';
 import {createLocalToolBroker} from './local-tool-broker.js';
 import {createCapabilityDetector} from './local-capabilities.js';
 import {probeColorPng} from './local-probe-image.js';
-import {fastDialoguePlan,FAST_DIALOGUE_RULES,QUALITY_DIALOGUE_RULES,QUALITY_CONVERSATION_RULES,createDialogueStream} from './local-fast-chat.js';
+import {fastDialoguePlan,FAST_DIALOGUE_RULES,QUALITY_DIALOGUE_RULES,QUALITY_CONVERSATION_RULES,PRIVATE_DIALOGUE_PROTOCOL,createDialogueStream} from './local-fast-chat.js';
 import {readOpenAIStream} from './local-openai-stream.js';
 import {createTaskWaitMonitor,WAIT_NOTICE_RULE} from './local-wait-notice.js';
 import {localIssueReply} from './local-issue-reply.js';
 import {createLocalAgent} from './local-agent.js';
-import {resolveLocalMediaTask,unverifiedMediaProgress} from './local-media-task.js';
+import {localMediaCancelled,resolveLocalMediaTask,unverifiedMediaProgress} from './local-media-task.js';
 import {planLocalMediaTask} from './local-media-planner.js';
 import {
   assertModelBaseUrl,
@@ -62,6 +62,7 @@ import {createLocalRunStatus} from './local-run-status.js';
 import {optimizeLocalContext,isContextLimitError,contextLimitFeedback,estimateTokens} from './local-context.js';
 import {inspectWorkflow} from './workflow-inspector.js';
 import {describeWorkflowParameters,validateParameterOverrides,applyWorkflowParameters} from './workflow-parameters.js';
+import {applyWorkflowLoras,describeWorkflowLoras,detectWorkflowLoras,selectWorkflowLoras} from './workflow-loras.js';
 import {applyLocalGpuPolicy,workflowContextWindow} from './local-gpu-policy.js';
 import {createSpeechStylePreparer} from './local-speech-style.js';
 
@@ -217,6 +218,7 @@ function safeReceipt(receipt) {
     error: String(receipt.error || '').slice(0, 500),
     errorCode: String(receipt.errorCode || '').slice(0, 80),
     errorPhase: String(receipt.errorPhase || '').slice(0, 80),
+    deliveryUnknown: receipt.deliveryUnknown === true,
     duplicate: receipt.duplicate === true,
     limited: receipt.limited === true,
     rejected: receipt.rejected === true,
@@ -224,8 +226,13 @@ function safeReceipt(receipt) {
   };
 }
 
-function publicReceipts(receipts) {
-  return (Array.isArray(receipts) ? receipts : []).map(safeReceipt);
+function publicReceipts(receipts,maintenanceCalls) {
+  return (Array.isArray(receipts) ? receipts : []).map(receipt=>{
+    const call=maintenanceCalls.get(receipt.invocationId)||maintenanceInvocation(receipt.routedTool||receipt.tool);
+    if(!call)return safeReceipt(receipt);
+    const safe=maintenanceJournalEvent({result:receipt,error:receipt.error},call);
+    return {invocationId:receipt.invocationId,tool:receipt.tool,routedTool:receipt.routedTool,kind:receipt.kind,ok:receipt.ok,at:receipt.at,data:safe.result,...(safe.error?{error:safe.error}:{})};
+  });
 }
 
 export function createLocalModelServer({
@@ -354,6 +361,9 @@ export function createLocalModelServer({
     while(inspections.size>=8)inspections.delete(inspections.keys().next().value);
     const token=randomUUID(); inspections.set(token,{...result,at:Date.now(),workflowId:body.workflowId||''});
     const {api,...analysis}=result;
+    // Re-inspecting a saved workflow keeps its switches so a re-import never drops them.
+    const saved=body.workflowId?config.workflowLibrary.find(item=>item.id===body.workflowId):null;
+    if(saved)analysis.loras=describeWorkflowLoras(result.api,saved.loras);
     return {ok:true,token,analysis};
   }
 
@@ -371,10 +381,14 @@ export function createLocalModelServer({
       const parameterOverrides=validateParameterOverrides(body.parameters,description),library=config.workflowLibrary.map(row=>row.id===entry.id?{...row,parameterOverrides}:row);
       const next=normalizeLocalConfig({workflowLibrary:library},config);saveConfig(configPath,next);config=next;
       description=describeWorkflowParameters(analysis.api,info,{...entry,parameterOverrides});
+    }else if(body.action==='save-loras'){
+      const loras=selectWorkflowLoras(detectWorkflowLoras(analysis.api),body.loras);
+      const library=config.workflowLibrary.map(row=>row.id===entry.id?{...row,loras}:row);
+      const next=normalizeLocalConfig({workflowLibrary:library},config);saveConfig(configPath,next);config=next;
     }else if(body.action!=='describe')throw Error('未知工作流参数操作');
-    const spec=config.workflowLibrary.find(row=>row.id===entry.id),effective=applyLocalGpuPolicy(applyWorkflowParameters(structuredClone(analysis.api),spec),{memoryProfile:config.memoryProfile,kind:entry.kind});
+    const spec=config.workflowLibrary.find(row=>row.id===entry.id),effective=applyLocalGpuPolicy(applyWorkflowLoras(applyWorkflowParameters(structuredClone(analysis.api),spec),spec),{memoryProfile:config.memoryProfile,kind:entry.kind});
     for(const p of description.parameters){p.effectiveValue=p.managedBy?config[p.managedBy]:effective[p.node]?.inputs?.[p.field];p.limited=JSON.stringify(p.effectiveValue)!==JSON.stringify(p.value);}
-    return {ok:true,workflowId:entry.id,name:entry.name,...description,config:publicLocalConfig(config)};
+    return {ok:true,workflowId:entry.id,name:entry.name,...description,loras:describeWorkflowLoras(analysis.api,spec.loras),config:publicLocalConfig(config)};
   }
 
   function importWorkflow(body) {
@@ -402,7 +416,9 @@ export function createLocalModelServer({
     const api=Object.fromEntries(Object.entries(inspected.api).filter(([id])=>selectedNodes.has(id)));
     writeFileSync(file,JSON.stringify(api,null,2),'utf8');
     const autoDetection={format:inspected.format,candidates:inspected.candidates,outputs:inspected.outputs,warnings:inspected.warnings};
-    const entry={id,name:String(body.name||inspected.name),kind,description:String(body.description||''),file,inputs,output:{...output,kind:kind==='chat'?'text':kind},timeoutMs:600000,autoDetection};
+    // Only LoRA nodes feeding the chosen output are kept; the rest cannot affect it.
+    const chosenLoras=Array.isArray(body.loras)?body.loras.filter(row=>selectedNodes.has(String(row?.node||''))):body.loras;
+    const entry={id,name:String(body.name||inspected.name),kind,description:String(body.description||''),file,inputs,output:{...output,kind:kind==='chat'?'text':kind},timeoutMs:600000,autoDetection,loras:selectWorkflowLoras(detectWorkflowLoras(inspected.api,selectedNodes),chosenLoras)};
     const library=config.workflowLibrary.filter(item=>item.id!==id).concat(entry);
     try{const next=normalizeLocalConfig({workflowLibrary:library,...(body.activateChat===true&&kind==='chat'?{backend:'comfyui',chatWorkflow:id}:{})},config);saveConfig(configPath,next);config=next;}catch(error){try{rmSync(file);}catch{}throw error;}
     inspections.delete(String(body.token));
@@ -769,7 +785,18 @@ export function createLocalModelServer({
   async function runTurn(messages, {signal, externalTools = {},onProgress=()=>{},turnContext={},onEvent=null} = {}) {
     maintainDiagnosticLogs();
     const invocationIds=new Set(),scope={accountId:String(turnContext.recordScope?.accountId||''),personaId:String(turnContext.recordScope?.personaId||''),chat:String(turnContext.recordScope?.chat||'panel:local'),auditId:String(turnContext.recordScope?.auditId||''),backend:'local'};
-    const upstreamProgress=onProgress;onProgress=event=>{if(event.phase==='invocation'&&event.invocation){const value=event.invocation,args=value.arguments||{},routed=value.tool==='bridge_tools'&&args.action==='call';const row=invocationJournal.record({...value,...(routed?{tool:args.name,arguments:args.arguments??value.arguments,attemptedArguments:value.arguments,router:'bridge_tools'}:{}),kind:value.kind||invocationKind(routed?args.name:value.tool,args)},scope);invocationIds.add(row.id);onEvent?.({type:'invocation',record:row});}upstreamProgress(event);};
+    const maintenanceCalls=new Map(),upstreamProgress=onProgress;
+    onProgress=event=>{
+      if(event.phase==='invocation'&&event.invocation){
+        const value=event.invocation,args=value.arguments||{},routed=value.tool==='bridge_tools'&&args.action==='call';
+        const call=maintenanceInvocation(value.tool,args);
+        if(call)maintenanceCalls.set(value.id,call);
+        const row=invocationJournal.record({...value,...(routed?{tool:args.name,arguments:args.arguments??value.arguments,attemptedArguments:value.arguments,router:'bridge_tools'}:{}),kind:value.kind||invocationKind(routed?args.name:value.tool,args)},scope);
+        invocationIds.add(row.id);onEvent?.({type:'invocation',record:row});
+        if(call)event={...event,invocation:row};
+      }
+      upstreamProgress(event);
+    };
     if (!Array.isArray(messages) || !messages.length) throw new Error('messages 不能为空');
     const groupContext=prepareLocalGroupContext(messages,{chat:scope.chat,speaker:turnContext.groupSpeaker});
     messages=groupContext.messages;
@@ -802,12 +829,14 @@ export function createLocalModelServer({
       const subjectNeedsClarification=missingImagePlan||turnContext.imagePlan?.subjectResolution?.ambiguous||!turnContext.imagePlan?.subjectResolution&&turnContext.personaReferenceDiagnostics?.configured===true&&turnContext.imagePlan&&resolveLocalPhotoSubject(mediaTask.effectiveRequest,{history:mediaHistory}).ambiguous;
       if(mediaTask.image&&subjectNeedsClarification){
         mediaTask={...mediaTask,image:false,ambiguous:true,subjectAmbiguous:true};
-        prepared.splice(prepared.map(row=>row.role).lastIndexOf('user'),0,{role:'system',_localContextKind:'instruction',content:'【拍摄主体还未明确】本轮想要一张图片，但当前可靠上下文没有明确是拍你本人、眼前景物还是其他主体。按人设自然确认拍什么，只问这个缺失信息；不调用媒体工具，不默认普通场景图，不说已经开始生成。'});
+        prepared.splice(prepared.map(row=>row.role).lastIndexOf('user'),0,{role:'system',_localContextKind:'instruction',content:'【拍摄主体还未明确】本轮想要一张图片，但当前可靠上下文没有明确是拍你本人、眼前景物还是其他主体。主体确认前图片工具不可用。'});
         onProgress({phase:'invocation',invocation:{id:randomUUID(),tool:'image',kind:'image',status:'rejected',reference:{...turnContext.personaReferenceDiagnostics,used:false,verified:false,reason:missingImagePlan?'image_plan_missing_reference_not_bypassed':'subject_needs_clarification'},result:{ok:false,needsClarification:true,generated:false}}});
       }
       const mediaState={source:mediaTask.source,requested:['image','speech','video'].filter(kind=>mediaTask[kind]),ambiguous:mediaTask.ambiguous};
+      const unavailableMedia=Array.isArray(turnContext.unavailableMedia)?turnContext.unavailableMedia.filter(kind=>['image','speech','video'].includes(kind)):[];
+      if(unavailableMedia.length)prepared.splice(prepared.map(row=>row.role).lastIndexOf('user'),0,{role:'system',_localContextKind:'instruction',content:'本地当前尚未就绪的媒体输出：'+unavailableMedia.join('、')+'。本轮还没有提交这些操作。'});
       onProgress({mediaTask:mediaState});
-      if(!mediaTask.subjectAmbiguous&&(mediaTask.source==='followup'||mediaTask.ambiguous))prepared.splice(prepared.map(row=>row.role).lastIndexOf('user'),0,{role:'system',_localContextKind:'instruction',content:mediaTask.ambiguous?'【本轮重复发送请求】当前可靠上下文无法确认要重复哪份媒体。先按角色口吻简短确认要发什么；没有实际任务时不能说图片正在渲染、语音正在合成或已经发送。':'【本轮媒体续接】当前人类要求重复前面的媒体请求：'+mediaTask.effectiveRequest+'。请实际执行对应工具，不只答应，不把旧助手的口头承诺当作成功回执。'});
+      if(!mediaTask.subjectAmbiguous&&(mediaTask.source==='followup'||mediaTask.ambiguous))prepared.splice(prepared.map(row=>row.role).lastIndexOf('user'),0,{role:'system',_localContextKind:'instruction',content:mediaTask.ambiguous?'【本轮重复发送请求】当前可靠上下文无法确认要重复哪份媒体。目前没有已确认的媒体任务。':'【本轮媒体续接】当前人类要求重复前面的媒体请求：'+mediaTask.effectiveRequest+'。历史里口头说过的事以实际回执为准。'});
       let personaReference=null;
       if(turnContext.personaImage?.dataUrl){
         const files=imageDataFiles([{type:'image_url',image_url:{url:turnContext.personaImage.dataUrl}}],env.LOCAL_AI_WORK_DIR||'D:/CodexData/workspaces/2026-11-04/qq/work/local-ai-runtime');
@@ -820,38 +849,51 @@ export function createLocalModelServer({
       let moodSource='';
       const acceptMood=(value,source)=>{if(!judgeMood)return;const normalized=normalizeLocalMood(value,request);if(!normalized)return;mood=normalized;moodSource=source;const applied=applyMood(turnContext.mood||{},mood,request,{config:turnContext.moodConfig||{}}),next=moodDelivery(applied.state,{config:turnContext.moodConfig||{}}).emotion;voiceEmotion=applied.accepted&&next!=='auto'?next:baseVoiceEmotion;};
       acceptMood(literalLocalMood(request),'literal-cue');
-      if(!turnContext.autonomous)prepared.splice(prepared.map(row=>row.role).lastIndexOf('user'),0,{role:'system',_localContextKind:'instruction',content:localDialogueInstruction(request)},{role:'system',_localContextKind:'repetition',content:localRepetitionInstruction(messages)});
+      if(!turnContext.autonomous){
+        const presentation=[{role:'system',_localContextKind:'instruction',content:localDialogueInstruction(request)}];
+        if(groupContext.isGroup)presentation.push({role:'system',_localContextKind:'repetition',content:localRepetitionInstruction(messages)});
+        prepared.splice(prepared.map(row=>row.role).lastIndexOf('user'),0,...presentation);
+      }
       if(judgeMood&&config.maxTokens>=192)prepared.splice(prepared.map(row=>row.role).lastIndexOf('user'),0,{role:'system',_localContextKind:'instruction',content:localMoodInstruction()});
       const beforeMedia=null;
       const plan=fastDialoguePlan(request,{messages,hasImages:sourceImages.size>0,pending:turnContext.features?.pending>0,maxTokens:config.maxTokens,judgeMood,priority:config.dialoguePriority});
       if(mediaTask.image||mediaTask.speech||mediaTask.video||mediaTask.ambiguous)plan.fast=false;
       if(!config.fastDialogue)plan.fast=false;
       if(turnContext.autonomous===true)plan.fast=false;
+      const qualityGroup=groupContext.isGroup&&config.dialoguePriority==='quality';
+      let fastProtocol=PRIVATE_DIALOGUE_PROTOCOL;
+      if(groupContext.isGroup)fastProtocol=qualityGroup?QUALITY_DIALOGUE_RULES:FAST_DIALOGUE_RULES;
       let localReading='';
-      if(config.dialoguePriority==='quality'&&plan.fast&&!mediaTask.semanticChecked){
+      if(qualityGroup&&plan.fast&&!mediaTask.semanticChecked){
         try{
           localReading=await understandLocalTurn(prepared,{request,model:modelRunner,signal,onProgress});
         }catch(error){if(signal?.aborted||error.name==='AbortError')throw error;log('local understanding deferred; original input preserved');}
       }
-      if(!turnContext.autonomous&&config.dialoguePriority==='quality'&&!plan.fast)prepared.splice(prepared.map(row=>row.role).lastIndexOf('user'),0,{role:'system',_localContextKind:'instruction',content:QUALITY_CONVERSATION_RULES});
+      if(qualityGroup&&!turnContext.autonomous&&!plan.fast)prepared.splice(prepared.map(row=>row.role).lastIndexOf('user'),0,{role:'system',_localContextKind:'instruction',content:QUALITY_CONVERSATION_RULES});
       const stream=createDialogueStream({request,messages,emit:(text,index)=>onEvent?.({type:'text',text,index})});
       onProgress({priority:config.dialoguePriority,mode:plan.fast?'dialogue':'tools',outputTokens:plan.fast?plan.outputTokens:config.maxTokens});
       let mediaOnlyIssued=false;
       const makeAgent=fast=>createLocalAgent({
         continueAcrossBudgets:!fast&&turnContext.autonomous!==true,
         onCheckpoint:checkpoint=>onProgress({phase:'invocation',invocation:{id:'local-checkpoint:'+(scope.auditId||randomUUID())+':'+checkpoint.phase,tool:'local.task.checkpoint',kind:'tool',status:'returned',purpose:'保存本地多步任务进度',result:checkpoint}}),
-        executeTool:(name,args,execute)=>{if(name==='image'&&imageExecutionInquiry(request))throw Error('当前是在询问已有图片的生成过程，不执行新的生图任务');if(name==='video'&&!turnContext.mediaOnly&&localVideoObservationRequest(request))throw Error('当前要求观看已有视频，不能调用生成视频工作流；应使用 bridge_watch');return Object.hasOwn(externalTools,name)?execute():scheduleToolBreaker.run(turnContext.scheduleScope,name,args,execute);},
+        executeTool:(name,args,execute)=>{
+          if(unavailableMedia.includes(name))throw Error('本地当前未能确认这种媒体输出可用，未提交。');
+          if(!turnContext.mediaOnly&&['image','speech','video'].includes(name)&&localMediaCancelled(request,name))throw Error('对方本轮明确拒绝这种媒体，未提交。');
+          if(name==='image'&&imageExecutionInquiry(request))throw Error('当前是在询问已有图片的生成过程，不执行新的生图任务');
+          if(name==='video'&&!turnContext.mediaOnly&&localVideoObservationRequest(request))throw Error('当前要求观看已有视频，不能调用生成视频工作流；应使用 bridge_watch');
+          return Object.hasOwn(externalTools,name)?execute():scheduleToolBreaker.run(turnContext.scheduleScope,name,args,execute);
+        },
         model:async options=>{
           if(turnContext.mediaOnly){if(mediaOnlyIssued)return {content:JSON.stringify({action:'final',text:''})};mediaOnlyIssued=true;const task=turnContext.mediaOnly;return {content:JSON.stringify({action:task.kind,arguments:task.kind==='speech'?{text:task.prompt}:{prompt:task.prompt,...(task.workflowId?{workflowId:task.workflowId}:{}),...(task.aspectRatio?{aspectRatio:task.aspectRatio}:{}),...(task.size?{size:task.size}:{})}})};}
-          const inferenceMessages=fast&&!options.purpose?withLocalReading(options.messages,localReading):options.messages;
-          const result=await modelRunner({...options,messages:inferenceMessages,protocol:fast?(config.dialoguePriority==='quality'?QUALITY_DIALOGUE_RULES:FAST_DIALOGUE_RULES):options.protocol+'\n'+WAIT_NOTICE_RULE+(recentWaitNotices.length?'\n最近的等待提示（本轮不要复用）：'+JSON.stringify(recentWaitNotices):''),...(fast?{fastDialogue:true,outputTokens:plan.outputTokens,...(onEvent&&!groupContext.isGroup&&!asksOutfit(request)&&config.streamDialogue&&options.purpose!=='repair'?{onText:delta=>stream.feed(delta)}:{})}:{})});
+          const inferenceMessages=localReading&&fast&&!options.purpose?withLocalReading(options.messages,localReading):options.messages;
+          const result=await modelRunner({...options,messages:inferenceMessages,protocol:fast?fastProtocol:options.protocol+'\n'+WAIT_NOTICE_RULE+(recentWaitNotices.length?'\n最近的等待提示（本轮不要复用）：'+JSON.stringify(recentWaitNotices):''),...(fast?{fastDialogue:true,outputTokens:plan.outputTokens,...(onEvent&&!groupContext.isGroup&&!asksOutfit(request)&&config.streamDialogue&&options.purpose!=='repair'?{onText:delta=>stream.feed(delta)}:{})}:{})});
           if(fast){const message=result?.choices?.[0]?.message||result?.message||result,raw=typeof result==='string'?result:contentText(message.content);if(message?.tool_calls?.length||/"action"\s*:\s*"(?!final")/.test(raw))throw Object.assign(Error('转完整工具模式'),{code:'LOCAL_FAST_TOOLS'});}
           return result;
         },
-        requiredSpeech:turnContext.toolsEnabled!==false&&mediaTask.speech,
+        requiredSpeech:turnContext.toolsEnabled!==false&&turnContext.mediaOnly?.kind==='speech',
         expectAction:turnContext.autonomous===true&&turnContext.expectAction===true,
         requiredDataTools:!turnContext.autonomous&&turnContext.toolsEnabled!==false&&externalTools.bridge_tools?[...new Set([...(localVideoObservationRequest(request)?['bridge_watch']:localRequiredDataTools(request))])]:[],
-        requiredMedia:turnContext.toolsEnabled===false?[]:[...(mediaTask.image?[{kind:'image',prompt:mediaTask.effectiveRequest}]:[]),...(mediaTask.video?[{kind:'video',prompt:mediaTask.effectiveRequest}]:[])],
+        requiredMedia:turnContext.toolsEnabled!==false&&['image','video'].includes(turnContext.mediaOnly?.kind)?[{kind:turnContext.mediaOnly.kind,prompt:mediaTask.effectiveRequest}]:[],
         terminalMedia:mediaTask.image&&!mediaTask.speech&&!mediaTask.video&&!/(?:介绍|解释|说明|分析|描述|点评|评价|搜索|查找|视频)/.test(request)?['image']:[],
         tools: fast||turnContext.toolsEnabled===false||mediaTask.ambiguous?{}:{...(turnContext.autonomous?{}:configuredTools(injectedTools, sourceImages,()=>voiceEmotion,personaReference,turnContext.imagePlan?async(args,selected,options)=>{
           const imageRequest=turnContext.imagePlan.subjectResolution?.source==='recent-human-photo'?turnContext.imagePlan.humanRequest:mediaTask.effectiveRequest;
@@ -874,7 +916,7 @@ export function createLocalModelServer({
         maxMedia: 3,
         formatReply: value=>prepareLocalReply(alignOutfitReply(value,request,turnContext.personaState),{request}),
         needsReplyRepair: value=>needsDialogueRepair(value,{request}),
-        needsExecutionRepair:(value,receipts)=>!requestedFormatting(request)&&unverifiedMediaProgress(value,receipts),
+        needsExecutionRepair:(value,receipts)=>!requestedFormatting(request)&&unverifiedMediaProgress(value,receipts,mediaState.requested),
         repetitionRisk:value=>localRepeatRisk(value,{messages,request}),
         replyQualityRisk:groupContext.isGroup?value=>localGroupReplyRisk(value,{request}):()=>null,
         stripSpokenText:(value,spoken)=>repeatRequested(request)||/(?:文字|文本).{0,8}(?:和|与|加|以及|也要).{0,8}(?:语音|音频)|(?:语音|音频).{0,8}(?:和|与|加|以及|也要).{0,8}(?:文字|文本)/.test(request)?value:prepareLocalReply(value,{request,spoken}),
@@ -889,7 +931,7 @@ export function createLocalModelServer({
       const failed=unresolvedLocalReceipts(result.receipts).filter(r=>!(turnContext.autonomous&&result.continuation&&r.limited));
       for(const row of failed)issues.record({id:row.invocationId?'local:'+row.invocationId:'local:'+scope.auditId+':'+row.tool+':'+(row.at||''),kind:row.tool,message:row.error},scope);
       if(result.error)issues.record({id:'local:partial:'+scope.auditId,kind:'chat',message:result.error},scope);
-      if(failed.length||result.error)result={...result,text:''};
+      if(failed.length&&!result.failureExplained||result.error)result={...result,text:''};
       result={...result,text:alignOutfitReply(result.text,request,turnContext.personaState)};
       const delivered=stream.finish(cleanLocalReply(result.text,{request}));
       if(!delivered.consistent){result={...result,text:stream.parts.join('\n'),partial:true};}
@@ -901,10 +943,11 @@ export function createLocalModelServer({
         text: cleanLocalReply(result.text,{request}),
         streamedParts:result.streamedParts||0,
         partial:result.partial===true,
+        ...(result.failureExplained&&failed.length&&!result.error?{failureExplained:true}:{}),
         ...(result.continuation?{continuation:result.continuation}:{}),
         spokenText: result.spokenText || '',
         attachments: result.attachments.filter(item => ['speech', 'image', 'video'].includes(item.kind)),
-        receipts: publicReceipts(result.receipts),invocations:invocationJournal.list({limit:240}).filter(row=>invocationIds.has(row.id)),
+        receipts: publicReceipts(result.receipts,maintenanceCalls),invocations:invocationJournal.list({limit:240}).filter(row=>invocationIds.has(row.id)),
         backend: config.backend,
         scope: 'local-gateway',
         qqDelivered: false,

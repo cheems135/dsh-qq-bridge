@@ -61,6 +61,12 @@ export function readRecentIndex(file) {
 // One day has four independent shards. A late delivery or withdrawal only rewrites
 // the affected shard. A page cursor includes the ID so equal timestamps stay stable.
 export function createMessageHistory(getRoot) {
+  const priorWindows = new Map();
+  function invalidatePrior(account, chat) {
+    for (const [id, window] of priorWindows) {
+      if (window.account === account && (!chat || window.chat === chat)) priorWindows.delete(id);
+    }
+  }
   function recallFile(account,chat,id){
     return join(getRoot(),accountKey(account),chat.replace(':','-'),'withdraw-'+hash(id)[0]+'.json');
   }
@@ -85,6 +91,7 @@ export function createMessageHistory(getRoot) {
     const batches = new Map();
     const occurrences=new Map(),undo=new Map();
     for (const row of rows) {
+      invalidatePrior(row.accountId || '', row.chat);
       if(!row.localId&&!row.messageId&&!row.historyEventId){
         const key=messageKey(row),n=occurrences.get(key)||0;
         row.historyEventId=hash([key,n]);occurrences.set(key,n+1);
@@ -94,6 +101,7 @@ export function createMessageHistory(getRoot) {
       batches.get(file).push(row);
     }
     function rollback(){
+      priorWindows.clear();
       for(const [file,rows] of undo){if(rows===null)unlinkSync(file);else writeRecentIndex(file,rows);}
     }
     try{for (const [file, incoming] of batches) {
@@ -138,7 +146,7 @@ export function createMessageHistory(getRoot) {
     }
     return dates;
   }
-  function page({account, allowed, chat, before, limit=100}) {
+  function page({account, allowed, chat, before, limit=100, personaId}) {
     const cursor = before ? parseHistoryCursor(before) : null;
     const keys = (chat ? [chat] : chats(account)).filter(key => keyPattern.test(key) && allowed(key));
     const dates = filesByDate(account, keys);
@@ -150,6 +158,7 @@ export function createMessageHistory(getRoot) {
       for (const file of dates.get(date)) {
         for (const row of jsonRows(file)) {
           if ((row.accountId || '') !== account || !keys.includes(row.chat) || !allowed(row.chat)) continue;
+          if (personaId !== undefined && row.personaId !== personaId) continue;
           const time = timeOf(row);
           if (cursor && (time > cursor.time || (time === cursor.time && messageKey(row) >= cursor.id))) continue;
           batch.push(withdrawn(row,recalls)?{...row,retracted:true}:row);
@@ -173,12 +182,14 @@ export function createMessageHistory(getRoot) {
   }
   function recall(account, chat, id) {
     if (!keyPattern.test(chat)||typeof id!=='string'||!id||id.length>160) return;
+    invalidatePrior(account, chat);
     const file=recallFile(account,chat,id);
     let ids=[];
     try{ids=jsonRows(file);}catch(error){if(error.code!=='ENOENT')throw error;}
     if(!ids.includes(id))writeRecentIndex(file,[...ids,id]);
   }
   function clear(account) {
+    invalidatePrior(account);
     const root=join(getRoot(),accountKey(account));
     function removeEmpty(dir){
       try{rmdirSync(dir);}catch(error){if(!['ENOENT','ENOTEMPTY','EEXIST'].includes(error.code))throw error;}
@@ -223,7 +234,16 @@ export function createMessageHistory(getRoot) {
     }
     return rows.sort(order);
   }
-  return {putMany, chats, page, recall, clear, findImage, exportRows};
+  function priorDialogue(account, chat, personaId) {
+    if (!keyPattern.test(chat) || !personaId || typeof account !== 'string') return [];
+    const id = JSON.stringify([getRoot(), account, chat, personaId]);
+    if (priorWindows.has(id)) return priorWindows.get(id).rows;
+    const {rows} = page({account, chat, personaId, allowed:key=>key===chat, limit:104});
+    if (priorWindows.size >= 24) priorWindows.delete(priorWindows.keys().next().value);
+    priorWindows.set(id, {account,chat,rows});
+    return rows;
+  }
+  return {putMany, chats, page, priorDialogue, recall, clear, findImage, exportRows, isWithdrawn:(row,cache=new Map())=>keyPattern.test(row.chat)&&withdrawn(row,cache)};
 }
 
 export function historyCursor(row) {

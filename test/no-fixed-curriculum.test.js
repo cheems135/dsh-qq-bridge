@@ -27,9 +27,9 @@ test('learning screen renders without the removed fixed-study controls and all i
  assert(retrieved.includes('公开贴吧表达参考 '+scope.companionPanel.value.expression.references.length+' 条'));
  assert(retrieved.includes('已提炼的表达方法 0 条'));assert(retrieved.includes('已取作参考'));assert(retrieved.includes('贴吧样本 · '));
  assert(!retrieved.includes('data-cp-feedback="test-sample"'));
- service.recordOutcome(m,{auditId:'test-sample',status:'delivered',messageIds:['qq1']});
+ service.recordOutcome(m,{auditId:'test-sample',status:'delivered',reply:'行啊，今天得庆祝',messageIds:['qq1']});
  scope.companionPanel.value.expression=service.snapshot(m);
  const delivered=scope.viewStudy();
- assert(delivered.includes('QQ 已确认送达'));assert(delivered.includes('data-cp-feedback="test-sample"'));
+ assert(delivered.includes('行啊，今天得庆祝'));assert(delivered.includes('data-kind="expression"'));assert(delivered.includes('<option>这条回复</option>'));assert(delivered.includes('QQ 已确认送达'));assert(delivered.includes('data-cp-feedback="test-sample"'));
  assert(!html.includes('LCCC 小样本（约 220 条）'));
 });

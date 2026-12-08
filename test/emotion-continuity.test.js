@@ -13,6 +13,27 @@ test('different grounded reactions persist and reach voice direction without a f
   assert.equal(result.state.dims[dim],4);assert(!('action' in result.state));
  }
 });
+test('the delivered tone only switches when another dimension leads by the margin',()=>{
+ const at=now,held=moodState({dims:{happy:6,angry:5},delivered:'happy',score:70,updatedAt:at},at);
+ // One insult must not jump a settled tone straight to anger.
+ assert.equal(moodDelivery(held,{now:at}).kind,'happy');
+ assert.equal(moodDelivery(moodState({dims:{happy:6,angry:8},delivered:'happy',score:70,updatedAt:at},at),{now:at}).kind,'happy');
+ assert.equal(moodDelivery(moodState({dims:{happy:6,angry:9},delivered:'happy',score:70,updatedAt:at},at),{now:at}).kind,'angry');
+ // Without a previous delivery the plain leader is used.
+ assert.equal(moodDelivery(moodState({dims:{happy:6,angry:5},score:70,updatedAt:at},at),{now:at}).kind,'happy');
+ // Consuming the hint records what was actually delivered, so the next turn can hold it.
+ const consumed=consumeMoodHint(moodState({dims:{happy:6,angry:5},score:70,updatedAt:at},at),{now:at});
+ assert.equal(consumed.state.delivered,'happy');
+ assert.equal(moodDelivery(moodState({...consumed.state,dims:{happy:6,angry:8},updatedAt:at},at),{now:at}).kind,'happy');
+});
+test('a mood that faded back to neutral stops holding its old delivered tone',()=>{
+ const at=now,angry=moodState({dims:{angry:9},delivered:'angry',score:55,updatedAt:at},at);
+ assert.equal(moodDelivery(angry,{now:at}).kind,'angry');
+ const faded=consumeMoodHint(moodState({...angry,dims:{angry:1},score:65,updatedAt:at},at),{now:at});
+ assert.equal(faded.state.delivered,'');
+ const later=moodState({...faded.state,dims:{happy:2.1,angry:0.1},score:65,updatedAt:at},at);
+ assert.equal(moodDelivery(later,{now:at}).kind,'happy');
+});
 test('salient event requests assessment immediately, disabled and empty do not',()=>{
  for(const turns of [1,2,3])assert(shouldJudgeMood({turns},words));
  assert(!shouldJudgeMood({turns:1},'今天的天气还好'));assert(!shouldJudgeMood({turns:3},''));assert(!shouldJudgeMood({turns:1},words,{enabled:false}));

@@ -1,4 +1,5 @@
 import {modelImagePrompt} from './image-studio.js';
+import {normalizeWorkflowLoras} from './workflow-loras.js';
 import {protectedPromptTokens} from './image-model-prompts.js';
 const clone=value=>JSON.parse(JSON.stringify(value));
 const linked=value=>Array.isArray(value)&&value.length===2&&['string','number'].includes(typeof value[0])&&Number.isInteger(value[1]);
@@ -29,7 +30,7 @@ export function localImageTemplate(workflow={},graph={}, {language='zh',usesRefe
  }
  discovery.fields=fields;discovery.prefixTargets=targets;
  if(targets.length)discovery.reference=targets.map(t=>{const extra=(workflow.extraNodes||[]).find(row=>String(row.nodeId)===String(t.nodeId)&&row.fieldName===t.fieldName);return String(extra?extra.fieldValue:fields.find(f=>String(f.nodeId)===String(t.nodeId)&&f.fieldName===t.fieldName)?.value||'');}).join('\n').slice(0,900);
- return {...localImageMetadata(workflow),name:workflow.name||'',promptLanguage:workflow.promptLanguage||language,personaReference:usesReference,negativeTargets:workflow.inputs?.negativePrompt?.node?[{nodeId:workflow.inputs.negativePrompt.node,fieldName:workflow.inputs.negativePrompt.field}]:[],discovery};
+ return {...localImageMetadata(workflow),loras:normalizeWorkflowLoras(workflow.loras),name:workflow.name||'',promptLanguage:workflow.promptLanguage||language,personaReference:usesReference,negativeTargets:workflow.inputs?.negativePrompt?.node?[{nodeId:workflow.inputs.negativePrompt.node,fieldName:workflow.inputs.negativePrompt.field}]:[],discovery};
 }
 export function applyLocalImageFixedPrompts(graph,spec,items=[]){
  if(!items?.length)return graph;

@@ -11,6 +11,7 @@ import {createLifeMemory} from '../life-memory.js';
 import {createLifeExecution} from '../life-execution.js';
 import {createLocalInitiative} from '../local-initiative.js';
 import {taskCompletion} from '../schedule-evidence.js';
+import {scheduleJobDetails} from '../schedule-continuity.js';
 
 const source=readFileSync(new URL('../index.js',import.meta.url),'utf8'),key='private:12345',START=Date.parse('2026-11-30T12:30:00+08:00');
 const clone=value=>JSON.parse(JSON.stringify(value));
@@ -33,8 +34,8 @@ function harness(){
   lifeExecution:{evidenceJobs:()=>jobs,resting:()=>false,syncState:async()=>{calls.sync++;}},
   lifeMemory:{lifeScene:()=>null,chooseActivity:(_role,patch,from)=>{calls.activities.push({patch:clone(patch),from:clone(from)});return {...patch,projectLink:from.projectLink};}},
   autonomyConfig:()=>config,autonomyState:()=>auto,privateInitiativeAllowed:()=>true,pausedConversation:()=>false,
-  saveFeatures:()=>{calls.features++;},saveState:()=>{calls.state++;},memoryHub:null,taskCompletion,
-  textHash:v=>createHash('sha256').update(v).digest('hex'),log:()=>{},
+  saveFeatures:()=>{calls.features++;},saveState:()=>{calls.state++;},memoryHub:null,taskCompletion,scheduleJobDetails,
+  textHash:v=>createHash('sha256').update(v).digest('hex'),log:()=>{},mind:null,calendarMeta:(k='',p='',a='')=>({kind:k?'chat':'life',accountId:a||'',key:k,personaId:p}),
  };
  const host=bind(helpers+'\n'+admission+'\n'+remember,'({interactionFor,interactionHint,interactionBundlePrompt,retainInteraction,observeAgency,agencyObservationStatus,admitPrivateInterest,rememberLifeProgress})',deps);
  return {...host,deps,settings,featureState,messages,auto,role,calls,get soul(){return soul;},get jobs(){return jobs;},set jobs(value){jobs=value;},get now(){return clock;},advance:ms=>clock+=ms,restart:()=>{soul=clone(soul);jobs=clone(jobs);}};

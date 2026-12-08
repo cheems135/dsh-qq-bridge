@@ -4,6 +4,7 @@ import {execFile,spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {randomBytes} from 'node:crypto';
 import {createDesktopStartupHealth} from './desktop-startup-health.js';
+import {ensureLegacySilkDuration} from './napcat-audio-compat.js';
 
 const qqBuildPattern=/^\d{1,4}(?:\.\d{1,5}){2}[.-]\d{1,9}$/;
 const qqClientFolder='qq-client';
@@ -286,22 +287,43 @@ export function createQQStartupRuntimeReader(readRecord, currentProfile, current
  };
 }
 
-export function desktopLaunchPlan({dir,qq,custom='',qqPath,qqDataDir='',env=process.env},exists=fs.existsSync){
- if(!/^\d{5,12}$/.test(String(qq)))throw Error('请先配置本机QQ账号');
+export function desktopLaunchPlan({dir,qq,custom='',qqPath,qqDataDir='',env=process.env,qrOnly=false},exists=fs.existsSync){
+ if(!qrOnly&&!/^\d{5,12}$/.test(String(qq)))throw Error('请先配置本机QQ账号');
  const native=path.join(dir,'NapCatWinBootMain.exe'),hook=path.join(dir,'NapCatWinBootHook.dll'),snowcat=path.join(dir,'snowcat-launch.bat');
- const file=custom||(exists(native)?native:exists(path.join(dir,'launcher-user.bat'))?path.join(dir,'launcher-user.bat'):exists(snowcat)?snowcat:path.join(dir,'launcher.bat'));
+ const qrLauncher=path.join(dir,'launch-qq.ps1');
+ const userLauncher=path.join(dir,'launcher-user.bat'),legacyLauncher=path.join(dir,'launcher.bat');
+ const isSnowcat=custom&&path.resolve(dir,custom).toLowerCase()===path.resolve(snowcat).toLowerCase();
+ let file=custom;
+ if(qrOnly&&isSnowcat)file=qrLauncher;
+ if(!file){
+  if(exists(native))file=native;
+  else if(qrOnly)file=qrLauncher;
+  else if(exists(userLauncher))file=userLauncher;
+  else file=exists(snowcat)?snowcat:legacyLauncher;
+ }
  if(!exists(file))throw Error('没有找到电脑NapCat启动器');
  const clientEnv={};
  if(typeof qqPath==='string'&&qqPath)clientEnv.DSH_QQ_CLIENT_EXE=qqPath;
  if(typeof qqDataDir==='string'&&qqDataDir)clientEnv.DSH_QQ_CLIENT_DATA=qqDataDir;
  const common={cwd:dir,windowsHide:true,detached:false,env:{...env,...clientEnv,NAPCAT_PATCH_PACKAGE:path.join(dir,'qqnt.json'),NAPCAT_LOAD_PATH:path.join(dir,'loadNapCat.js'),NAPCAT_INJECT_PATH:hook,NAPCAT_LAUNCHER_PATH:native,NAPCAT_MAIN_PATH:path.join(dir,'napcat.mjs')}};
+ if(qrOnly){
+  for(const name of Object.keys(common.env)){
+   if(/^NAPCAT_QUICK_(?:ACCOUNT|PASSWORD|PASSWORD_MD5)$/i.test(name))delete common.env[name];
+  }
+  common.env.DSH_QQ_SCAN_ONLY='1';
+ }
+ const loginArgs=qrOnly?[]:['-q',String(qq)];
  if(path.basename(file).toLowerCase()==='napcatwinbootmain.exe'){
   if(!qqPath||!exists(qqPath)||!exists(hook))throw Error('没有找到本机QQ程序或NapCat注入组件');
-  return{file,args:[qqPath,hook,'-q',String(qq)],options:common};
+  return{file,args:[qqPath,hook,...loginArgs],options:common};
  }
- if(/\.(?:bat|cmd)$/i.test(file))return{file:'cmd.exe',args:['/d','/s','/c','""'+file+'" -q '+qq+' < nul"'],options:{...common,windowsVerbatimArguments:true}};
- if(/\.ps1$/i.test(file))return{file:'powershell.exe',args:['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-File',file,'-q',String(qq)],options:common};
- return{file,args:['-q',String(qq)],options:common};
+ if(/\.(?:bat|cmd)$/i.test(file))return{file:'cmd.exe',args:['/d','/s','/c','""'+file+'" '+loginArgs.join(' ')+' < nul"'],options:{...common,windowsVerbatimArguments:true}};
+ if(/\.ps1$/i.test(file)){
+  const flags=['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden'];
+  if(qrOnly&&file===qrLauncher)flags.push('-ExecutionPolicy','Bypass');
+  return{file:'powershell.exe',args:[...flags,'-File',file,...loginArgs],options:common};
+ }
+ return{file,args:loginArgs,options:common};
 }
 
 function executableVersion(file) {
@@ -375,21 +397,83 @@ export function ensureDesktopWebuiConfig(dir,io=fs,token=randomBytes(16).toStrin
 }
 
 export function rememberDesktopAutoLogin(dir,qq,io=fs){
- const file=path.join(dir,'config','webui.json');
  const account=String(qq||'');
  if(!/^\d{5,12}$/.test(account))return false;
+ return writeDesktopAutoLogin(dir,account,io);
+}
+
+export function clearDesktopAutoLogin(dir,io=fs){
+ return writeDesktopAutoLogin(dir,'',io,true);
+}
+
+function writeDesktopAutoLogin(dir,account,io,required=false){
+ const file=path.join(dir,'config','webui.json');
  let config={};
  try{
   const raw=io.readFileSync(file,'utf8');
   config=raw.trim()?JSON.parse(raw):{};
- }catch{return false;}
- if(!config||typeof config!=='object'||Array.isArray(config))return false;
+  if(!config||typeof config!=='object'||Array.isArray(config))throw Error('Invalid NapCat configuration');
+ }catch{
+  if(required)throw Error('无法读取 NapCat 登录设置，扫码登录尚未启动。');
+  return false;
+ }
  if(String(config.autoLoginAccount||'')===account)return false;
  config.autoLoginAccount=account;
- io.mkdirSync(path.dirname(file),{recursive:true});
- io.writeFileSync(file,JSON.stringify(config),{mode:0o600});
+ const temp=file+'.'+randomBytes(8).toString('hex')+'.tmp';
+ try{
+  io.writeFileSync(temp,JSON.stringify(config),{flag:'wx',mode:0o600});
+  io.renameSync(temp,file);
+ }catch(error){
+  try{io.unlinkSync(temp);}catch{}
+  throw error;
+ }
  return true;
 }
+
+// The WebUI listener can live in a child of the bridge's dedicated QQ process.
+const switchProcessScript=String.raw`
+$ErrorActionPreference='Stop'
+$port=[int]$env:DSH_QQ_SWITCH_PORT
+$qqPath=$env:DSH_QQ_SWITCH_EXE
+$bootPath=$env:DSH_QQ_SWITCH_BOOT
+$pattern='^\s*TCP\s+(?:127\.0\.0\.1|0\.0\.0\.0|\[::1\]|\[::\]):'+$port+'\s+\S+\s+LISTENING\s+(\d+)\s*$'
+$owners=@(netstat.exe -ano -p TCP | ForEach-Object {if($_ -match $pattern){[int]$Matches[1]}} | Select-Object -Unique)
+if($owners.Count -ne 1){throw 'No unique WebUI listener'}
+$processes=@(Get-CimInstance Win32_Process -Filter "Name='QQ.exe' OR Name='NapCatWinBootMain.exe'")
+$owner=$processes | Where-Object ProcessId -eq $owners[0]
+if(!$owner -or $owner.ExecutablePath -ne $qqPath){throw 'WebUI is not running in this bridge installation'}
+$root=$owner
+while($true){
+ $parent=$processes | Where-Object ProcessId -eq $root.ParentProcessId
+ if(!$parent -or $parent.CreationDate -ge $root.CreationDate -or $parent.ExecutablePath -ne $qqPath){break}
+ $root=$parent
+}
+$boot=$processes | Where-Object { $_.ProcessId -eq $root.ParentProcessId -and $_.ExecutablePath -eq $bootPath -and $_.CreationDate -lt $root.CreationDate }
+$selected=@($root)
+do {
+ $added=@($processes | Where-Object {
+  $child=$_
+  $parent=$selected | Where-Object ProcessId -eq $child.ParentProcessId
+  $child.ExecutablePath -eq $qqPath -and $child.ProcessId -notin $selected.ProcessId -and $parent -and $child.CreationDate -gt $parent.CreationDate
+ })
+ $selected+=$added
+} while($added.Count)
+if($owner.ProcessId -notin $selected.ProcessId){throw 'Cannot verify WebUI process ownership'}
+$proof="$($owner.ProcessId):$($owner.CreationDate.ToUniversalTime().Ticks):$($root.ProcessId):$($root.CreationDate.ToUniversalTime().Ticks)"
+if(!$env:DSH_QQ_SWITCH_PROOF){$proof;exit}
+if($proof -ne $env:DSH_QQ_SWITCH_PROOF){throw 'WebUI process changed'}
+$order=@()
+if($boot){$order+=@($boot)}
+$order+=$selected
+$handles=@(foreach($entry in $order){
+ $p=Get-Process -Id $entry.ProcessId -ErrorAction Stop
+ if($p.Path -ne $entry.ExecutablePath -or [Math]::Abs($p.StartTime.ToUniversalTime().Ticks-$entry.CreationDate.ToUniversalTime().Ticks) -ge 10){throw 'Process identity changed'}
+ $null=$p.Handle
+ $p
+})
+foreach($p in $handles){if(!$p.HasExited){try{$p.Kill()}catch{if(!$p.HasExited){throw}}}}
+foreach($p in $handles){if(!$p.WaitForExit(1800)){throw 'Old QQ process still running'}}
+`;
 
 export function createDesktopNapCat(options){
  const io=options.fs||fs,launch=options.spawnImpl||spawn,run=options.spawnSyncImpl||spawnSync;
@@ -434,13 +518,16 @@ export function createDesktopNapCat(options){
   if(!lastLaunch || lastLaunch.profile!==(options.getAccountId?.()||'') || lastLaunch.dir!==options.getDir())return '';
   return Date.now()-lastLaunch.at<60000 ? 'starting' : 'startup_unconfirmed';
  }
- async function startOnce(requestScope){
+ async function startOnce(requestScope,qrOnly){
   const profileAtLaunch=options.getAccountId?.()||'';
-  const dir=options.getDir(),qq=account(),file=launcher();
+  const dir=options.getDir(),qq=qrOnly?'':account();
   const build=installation(),setupKey=health.key();
-  const plan=desktopLaunchPlan({dir,qq,custom:options.getLauncher?.()||'',qqPath:qqPath(),qqDataDir:clientData()},p=>io.existsSync(p));
-  ensureDesktopWebuiConfig(dir,io);
-  rememberDesktopAutoLogin(dir,qq,io);
+  const plan=desktopLaunchPlan({dir,qq,custom:options.getLauncher?.()||'',qqPath:qqPath(),qqDataDir:clientData(),qrOnly},p=>io.existsSync(p));
+  ensureLegacySilkDuration({dir,backupDir:path.join(options.getCacheDir?.()||options.getDataDir(),'napcat-compat-backups'),io});
+  const workDir=qrOnly?plan.options.env.NAPCAT_WORKDIR||dir:dir;
+  ensureDesktopWebuiConfig(workDir,io);
+  if(qrOnly)clearDesktopAutoLogin(workDir,io);
+  else rememberDesktopAutoLogin(dir,qq,io);
   const log=path.join(options.getCacheDir?.()||options.getDataDir(),'napcat-desktop.log');io.mkdirSync(path.dirname(log),{recursive:true});
   const fd=io.openSync(log,'a',0o600);let child;try{child=launch(plan.file,plan.args,{...plan.options,stdio:['ignore',fd,fd]});}finally{io.closeSync(fd);}
   await new Promise((resolve,reject)=>{let timer=null,done=false;const finish=error=>{if(done)return;done=true;if(timer)clearTimeout(timer);error?reject(error):resolve();};child.once('error',()=>finish(Error('电脑QQ启动请求失败，请检查本机启动日志')));child.once('exit',code=>finish(code===0?null:Error('电脑QQ启动器提前退出，请在连接页检查状态')));child.once('spawn',()=>{timer=setTimeout(()=>finish(),1800);});});
@@ -448,10 +535,10 @@ export function createDesktopNapCat(options){
   const attempt={at:Date.now(),profile:profileAtLaunch,dir,scope:requestScope};
   lastLaunch=attempt;
   if(rememberProcess(child.pid,qq,await setupKey,profileAtLaunch))observeStartup(attempt);
-  hideConsoles();
+  if(!qrOnly)void hideConsoles().catch(()=>{});
   return {scheduled:true,started:false,via:'windows-hidden-native',qqInstallation:await build,message:'本机启动请求已提交，正在等待 QQ 服务确认。'};
  }
- function start({manualVerification=false}={}){
+ function start({manualVerification=false,qrOnly=false}={}){
   if(starting)return starting;
   const requestScope=options.getLaunchScope?.();
   starting=(async()=>{
@@ -460,7 +547,7 @@ export function createDesktopNapCat(options){
    if(options.getLaunchScope?.()!==requestScope)throw Error('账号或连接状态已改变，本次启动已取消');
    if(fault)throw Object.assign(Error('桥接启动的 QQ 报告文件已损坏。请核对当前 QQ 与连接组件版本。'),{code:fault});
    if(startupPhase()==='starting')return {scheduled:true,started:false,message:'已提交本次启动请求，正在等待 QQ 服务确认。'};
-   return startOnce(requestScope);
+   return startOnce(requestScope,qrOnly);
   })().finally(()=>{starting=null;});
   return starting;
  }
@@ -496,8 +583,53 @@ export function createDesktopNapCat(options){
   const script=["$ErrorActionPreference='Stop'",`$bridgeRecord=$null;if(Test-Path -LiteralPath '${recordPath}'){$bridgeRecord=Get-Content -LiteralPath '${recordPath}' -Raw | ConvertFrom-Json}`,`$bridgeBots=@(Get-CimInstance Win32_Process -Filter "Name='QQ.exe'" | Where-Object { ($_.CommandLine -match '${pattern}') -or ($bridgeRecord -and $bridgeRecord.qq -eq '${qq}' -and $_.ProcessId -eq $bridgeRecord.pid -and $_.ExecutablePath -eq $bridgeRecord.exe -and $_.CreationDate.ToUniversalTime().Ticks.ToString() -eq $bridgeRecord.createdTicks) })`,'$bridgeParents=@($bridgeBots | ForEach-Object { $_.ParentProcessId })',`$bridgeBoots=@(Get-CimInstance Win32_Process -Filter "Name='NapCatWinBootMain.exe'" | Where-Object { ($_.ProcessId -in $bridgeParents) -or ($_.CommandLine -match '${pattern}') })`,'$bridgeBots | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop }','$bridgeBoots | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop }','Write-Output ($bridgeBots.Count+$bridgeBoots.Count)'].join('\r\n');
   const r=run('powershell.exe',['-NoLogo','-NonInteractive','-NoProfile','-Command',script],{windowsHide:true,encoding:'utf8',timeout:15000});if(r.error||r.status!==0)throw Error('未能停止当前QQ账号进程，请在NapCat检查');lastLaunch=null;return Number(String(r.stdout).trim())||0;
  }
- function stats(){const r=run('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',"Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'QQ.exe' -or $_.Name -eq 'NapCatWinBootMain.exe' } | Select-Object Name | ConvertTo-Json -Compress"],{windowsHide:true,encoding:'utf8',timeout:10000});try{const value=JSON.parse(r.stdout||'[]'),all=Array.isArray(value)?value:[value];return{qqProcesses:all.filter(p=>p.Name==='QQ.exe').length,napcatProcesses:all.filter(p=>p.Name==='NapCatWinBootMain.exe').length};}catch{return{qqProcesses:0,napcatProcesses:0};}}
- function hideConsoles(){const r=run('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./tools/hide-napcat-console.ps1',import.meta.url)),'-Account',account(),'-NapcatDir',options.getDir(),'-LaunchRecord',recordFile],{windowsHide:true,encoding:'utf8',timeout:10000});try{return JSON.parse(r.stdout);}catch{return{hidden:0};}}
- return{launcher,start,stop,stats,hideConsoles,installation,readConnectionRuntime:readQQConnectionRuntime,readStartupRuntime,startupPhase,startupFailure:health.check,
+ async function restartOwned({port,confirmCurrent,check},qrOnly){
+  if(!Number.isInteger(port)||port<1||port>65535)throw Error('无法确认 NapCat 本机登录端口。');
+  const dir=options.getDir();
+  const runSwitch=proof=>new Promise((resolve,reject)=>{
+   const shell=options.execFileImpl||execFile;
+   shell('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',switchProcessScript],{
+    windowsHide:true,timeout:12000,encoding:'utf8',
+    env:{...process.env,DSH_QQ_SWITCH_PORT:String(port),DSH_QQ_SWITCH_EXE:path.resolve(dir,qqClientFolder,'QQ.exe'),
+     DSH_QQ_SWITCH_BOOT:path.resolve(dir,'NapCatWinBootMain.exe'),DSH_QQ_SWITCH_PROOF:proof},
+   },(error,output)=>error?reject(Error('无法确认或停止桥接专用 QQ。请在桥接使用的 QQ 客户端切换账号。')):resolve(output.trim()));
+  });
+  if(starting)throw Error('本机 QQ 正在启动，请稍后再切换。');
+  const proof=await runSwitch('');
+  if(!/^\d+:\d+:\d+:\d+$/.test(proof))throw Error('无法核对当前桥接 QQ 进程。');
+  await confirmCurrent();check();
+  await runSwitch(proof);
+  lastLaunch=null;check();
+  return start({manualVerification:true,qrOnly});
+ }
+ const switchAccount=options=>restartOwned(options,false);
+ const scanAgain=options=>restartOwned(options,true);
+ function stats(){
+  const script="Get-CimInstance Win32_Process -ErrorAction Stop -Filter \"Name='QQ.exe' OR Name='NapCatWinBootMain.exe'\" | Select-Object Name | ConvertTo-Json -Compress";
+  return new Promise(resolve=>{
+   (options.execFileImpl||execFile)('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',script],
+    {windowsHide:true,encoding:'utf8',timeout:5000},(error,stdout)=>{
+     if(error){resolve({inspected:false});return;}
+     try{
+      const result=JSON.parse(stdout.trim()||'[]'),list=Array.isArray(result)?result:[result];
+      resolve({qqProcesses:list.filter(p=>p.Name==='QQ.exe').length,napcatProcesses:list.filter(p=>p.Name==='NapCatWinBootMain.exe').length});
+     }catch{resolve({inspected:false});}
+    });
+  });
+ }
+ function windowCommand(mode,args=[]){
+  return new Promise((resolve,reject)=>{
+   const shell=options.execFileImpl||execFile;
+   shell('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-ExecutionPolicy','Bypass','-File',
+    fileURLToPath(new URL('./tools/hide-napcat-console.ps1',import.meta.url)),'-NapcatDir',options.getDir(),'-Mode',mode,...args],
+    {windowsHide:true,encoding:'utf8',timeout:10000},(error,stdout)=>{
+     if(error){reject(Error('无法操作桥接专用 QQ 窗口。'));return;}
+     try{resolve(JSON.parse(stdout));}catch{reject(Error('未收到 QQ 窗口状态。'));}
+    });
+  });
+ }
+ function hideConsoles(){return windowCommand('Console',['-Account',account(),'-LaunchRecord',recordFile]);}
+ function setQQWindowVisible(show){return windowCommand(show?'Show':'Hide');}
+ return{launcher,start,stop,switchAccount,scanAgain,stats,hideConsoles,setQQWindowVisible,installation,readConnectionRuntime:readQQConnectionRuntime,readStartupRuntime,startupPhase,startupFailure:health.check,
   acknowledgeStartup:verified=>{if(verified){lastLaunch=null;return health.acknowledge();}}};
 }

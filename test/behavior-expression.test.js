@@ -9,11 +9,11 @@ import {personaDecisionPrompt} from '../dialogue-persona.js';
 test('ordinary conversation has no compulsory work checklist while actual operations retain verification',()=>{
   const self='我的偏好由我自己选择。\n保持原有关系。',card='某个人设的原文🙂\n不预设剧情。';
   const prompt=personaDecisionPrompt({self,card,name:'fixture'});
-  assert.ok(prompt.includes(self));assert.ok(prompt.includes(card));
-  assert.match(prompt,/普通闲聊、审美和兴趣选择/);assert.match(prompt,/不要求固定的分析顺序或任务清单/);
-  assert.doesNotMatch(prompt,/所有类型的任务都先想清楚再回答或行动/);
-  assert.match(prompt,/涉及事实核对或实际操作时/);assert.match(prompt,/执行中根据回执修正/);
-  assert.match(prompt,/不把猜测当事实、计划当结果/);assert.match(prompt,/账号身份、隐私、财产和操作权限沿用实际授权/);
+  assert.equal(prompt.includes(self),false);assert.ok(prompt.includes(card));
+  assert.ok(prompt.indexOf(card)<prompt.indexOf('【自我的内核】'));
+  assert.doesNotMatch(prompt,/想与你靠近|先让他的投入|不被旧人设|所有类型的任务都先想清楚/);
+  assert.match(prompt,/现实经历以有来源的记忆为据，实际操作以回执为据/);
+  assert.match(prompt,/账号身份、隐私、财产和操作权限沿用实际授权/);
 });
 
 const source=readFileSync(new URL('../index.js',import.meta.url),'utf8');

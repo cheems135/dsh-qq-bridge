@@ -378,6 +378,14 @@ function validateParams(def, params) {
   return normalized;
 }
 
+// The local agent calls this before dispatch; repeated reads must still reach QQ.
+export function nativeWriteIdentity(args) {
+  const def = CATALOG_BY_ACTION.get(args?.name);
+  if (args?.action !== 'call' || !def?.write) return null;
+  const params = args.params ?? {};
+  return {action:def.action, params:validateParams(def, params) ?? params};
+}
+
 function listId(item, keys) {
   if (typeof item === 'number' || typeof item === 'string') return numericId(item);
   if (!item || typeof item !== 'object' || Array.isArray(item)) return '';
@@ -458,6 +466,7 @@ function safeFailure(action, kind) {
     denied: '当前上下文不允许执行此 QQ 能力',
     params: 'QQ 能力参数无效',
     failed: 'QQ 平台请求失败，未返回可信结果',
+    unknown: 'QQ 操作已经提交，平台结果未知。核对原操作后再决定下一步。',
     unsupported: 'QQ 平台明确表示不支持此能力',
   };
   return {
@@ -469,7 +478,8 @@ function safeFailure(action, kind) {
       ? action
       : null,
     error: messages[kind],
-    status: kind === 'unsupported' ? 'unsupported' : kind === 'failed' ? 'failed' : 'rejected',
+    status: ['unknown','unsupported','failed'].includes(kind) ? kind : 'rejected',
+    ...(kind === 'unknown' ? {deliveryUnknown:true} : {}),
     verified: false,
   };
 }
@@ -578,11 +588,15 @@ export function createQqNativeCapabilities({
       try {
         response = await request(action, normalized, context);
       } catch (error) {
-        const kind=explicitlyUnsupported(error)?'unsupported':'failed';
+        const kind = def.write && error?.deliveryUnknown === true ? 'unknown' : explicitlyUnsupported(error) ? 'unsupported' : 'failed';
         setStatus(context, action, kind);
         return safeFailure(action, kind);
       }
 
+      if (def.write && (response?.status === 'unknown' || response?.deliveryUnknown === true)) {
+        setStatus(context, action, 'unknown');
+        return safeFailure(action, 'unknown');
+      }
       if (explicitlyUnsupported(response)) {
         setStatus(context, action, 'unsupported');
         return safeFailure(action, 'unsupported');
@@ -597,6 +611,19 @@ export function createQqNativeCapabilities({
       if (action === 'get_friend_list') result = filterList(action, result, users);
       if (action === 'get_group_list') result = filterList(action, result, groups);
       result = sanitize(result);
+
+      // A governed write may decline to submit. The receipt has to say so instead
+      // of reporting a platform acceptance that never happened.
+      if (result && typeof result === 'object' && result.status === 'skipped') {
+        return {
+          ok: false,
+          action,
+          result,
+          verified: false,
+          skipped: true,
+          coverage: String(result.coverage || '本次未提交，平台未收到任何写入'),
+        };
+      }
 
       if (def.write) {
         return {

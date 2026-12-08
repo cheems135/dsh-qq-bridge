@@ -6,7 +6,7 @@ const source=readFileSync(new URL('../index.js',import.meta.url),'utf8');
 function boundary(budget={request:()=>({changed:false})}){
   let hook;
   const ctx={get:()=>{throw Error('request middleware must not reassemble the persona');},on:(_event,listener)=>{hook=listener;}};
-  const start=source.indexOf("  ctx.on('llm/stream',"),end=source.indexOf("  {const server=ctx.get('webServer');",start);
+  const start=source.indexOf("  ctx.on('llm/stream',"),end=source.indexOf("  {const server=bridgeWebServer();",start);
   assert(start>=0&&end>start);
   Function('ctx','promptBudget',"'use strict';\n"+source.slice(start,end))(ctx,budget);
   return hook;

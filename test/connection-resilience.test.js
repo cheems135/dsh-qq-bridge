@@ -8,7 +8,7 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
 
 function heartbeatFixture(){
   const intervals=[],sockets=[],probes=[],logs=[];
-  const deps={deviceSync:null,cfg:{wsUrl:'ws://fixture'},settings:{activeAccountId:'one'},
+  const deps={localLoginTarget:()=>null,deviceSync:null,cfg:{wsUrl:'ws://fixture'},settings:{activeAccountId:'one'},
     setTimeout:()=>({unref(){}}),clearTimeout(){},setInterval:fn=>{intervals.push(fn);return 1;},clearInterval(){},
     log:s=>logs.push(s),qzoneSessionManager:null,pendingCalls:new Map(),diagnosticFailure,
     observeRecipientReply(){},handlePayload(){},

@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {normalizeVoiceMood} from './voice-studio.js';
 import {isShortAcknowledgement,isShortClarification} from './background-cost-policy.js';
 import {conversationTime,initiativeTimingHint} from './conversation-timing.js';
-import {dialogueHistoryRows,dialogueHistoryText} from './qq-history-context.js';
+import {outgoingDeliveryTime,dialogueHistoryRows,dialogueHistoryText} from './qq-history-context.js';
 export const OPERATION_CONTEXT_SIZE=8;
 // A picture is usually the start of a topic, not a one-turn attachment: keep the
 // latest received image visible for a while even when the assistant itself sends
@@ -27,16 +27,8 @@ export function recentReplyAnchor(rows,{key='',accountId='',personaId='',words='
  if(!key||!clarification&&!isShortAcknowledgement(words))return null;
  const quotedId=String(replyId||'');
  if(!quotedId&&!key.startsWith('private:'))return null;
- const excluded=new Set(excludeIds.filter(id=>id!=null&&id!=='').map(String));
- let latest=null;
- for(const row of Array.isArray(rows)?rows:[]){
-  const time=Number(row.time);
-  if(row.chat!==key||(row.accountId||'')!==accountId||(row.personaId||'')!==personaId||
-     !Number.isFinite(time)||time<=floor||time>at||row.retracted===true||excluded.has(String(row.messageId)))continue;
-  if(row.dir!=='in'&&!(row.dir==='out'&&row.delivery==='sent'))continue;
-  if(quotedId&&String(row.messageId)!==quotedId)continue;
-  if(!latest||time>=latest.time)latest=row;
- }
+ const history=dialogueHistoryRows(rows,{key,accountId,personaId,floor,now:at,excludeIds});
+ const latest=history.findLast(row=>(row.dir==='in'||row.delivery==='sent')&&(!quotedId||String(row.messageId)===quotedId));
  if(latest?.dir!=='out'||!quotedId&&at-latest.time>20*60_000)return null;
  const text=operationText(latest.text,220);
  return text?{role:'assistant',text,at:latest.time,quoted:Boolean(quotedId),...(clarification?{clarification:true}:{})}:null;
@@ -44,10 +36,92 @@ export function recentReplyAnchor(rows,{key='',accountId='',personaId='',words='
 
 export function replyAnchorHint(anchor){
  if(!anchor)return '';
- if(anchor.clarification)return '【短回复承接】'+(anchor.quoted?'对方引用了你说的':'你上一条实际发给对方的是')+JSON.stringify(anchor.text)+'。这声可能是在反问、惊讶或没听清。贴着原话接，有需要就换个说法。它没有应下邀约或要求执行操作。';
- return '【短回复承接】'+(anchor.quoted?'对方明确引用了':'当前对话刚实际送达')+'这一句：'+
-   JSON.stringify(anchor.text)+'。优先接这件事。若只是简短确认，顺着接一句即可。旧日程和你更早的问题仅是历史。';
+ const source=anchor.quoted?'对方引用了你发的这句话':'QQ 刚确认接收你发往本对话的上一句话';
+ const receipt='【短回复承接】'+source+'：'+JSON.stringify(anchor.text);
+ return anchor.clarification?receipt+'\n这条短回复本身没有应下邀约或要求执行操作。':receipt;
 }
+const shareKinds={image:'图片',record:'语音',video:'视频',file:'文件',link:'链接'};
+
+function shareExcerpt(value,limit){
+ const text=String(value??'').replace(/(?:file:\/\/|\\\\)[^\s]+|(?:^|\s)\/(?:home|Users|mnt|storage|tmp|data)\/[^\s]+/gi,' [本地文件]');
+ return operationText(text,limit).replace(/\s+/g,' ').trim();
+}
+
+// Older installations already persisted per-part delivery keys in the outbox.
+// Only associate an old row by its own local delivery ID and successful receipt.
+function previousSharePart(job){
+ if(job?.status!=='sent')return null;
+ const match=/^(artifact:.+):part:\d+(?::line:\d+)?$/.exec(job.deliveryKey||'');
+ if(!match)return null;
+ const segments=Array.isArray(job.segments)?job.segments:[];
+ const attachment=segments.find(segment=>Object.hasOwn(shareKinds,segment?.type)&&segment.type!=='link');
+ if(attachment)return {id:match[1],part:'media',kind:attachment.type};
+ return segments.length&&segments.every(segment=>segment?.type==='text')?{id:match[1],part:'text'}:null;
+}
+
+export function recentSharedTurnHint(rows,{key='',accountId='',personaId='',floor=0,at=Date.now(),words='',replyId='',excludeIds=[],outbox=[]}={}){
+ const quoted=replyId!=null&&String(replyId)!=='';
+ if(!key||!quoted&&!key.startsWith('private:'))return '';
+ if(!quoted&&/(?:换个?话题|说点别的|先不聊这个)/u.test(words))return '';
+ // Queue time can precede the inbound message even when QQ accepted the share later.
+ const occurred=row=>row.dir==='out'?outgoingDeliveryTime(row):Number(row.time);
+ const history=dialogueHistoryRows(rows,{key,accountId,personaId,floor,now:at,excludeIds})
+  .filter(row=>occurred(row)>floor&&occurred(row)<=at).sort((a,b)=>occurred(a)-occurred(b));
+ let pivot=quoted?history.findLast(row=>row.messageId!=null&&String(row.messageId)===String(replyId)):history.at(-1);
+ // QQ can deliver two brief acknowledgements in separate batches before we answer.
+ if(!quoted&&pivot?.dir==='in'&&(isShortAcknowledgement(words)||isShortClarification(words))){
+  let index=history.length-1;
+  while(index>=0&&history.length-index<=2){
+   const line=history[index];
+   if(line.dir!=='in'||at-line.time>30_000||line.image||line.file||line.files?.length||line.media?.length||line.replyId||
+     !isShortAcknowledgement(dialogueHistoryText(line)))break;
+   index--;
+  }
+  pivot=history[index];
+ }
+ if(pivot?.dir!=='out'||pivot.delivery!=='sent'||!quoted&&at-occurred(pivot)>20*60_000)return '';
+ const hasScope=job=>job.chat===key&&(job.accountId||'')===accountId&&(job.personaId||'')===personaId;
+ let legacy;
+ const partOf=row=>{
+  if(row.shareContext?.id&&['text','media'].includes(row.shareContext.part))return row.shareContext;
+  const job=legacy?.get(row.localId);
+  return job&&previousSharePart(job);
+ };
+ if(!pivot.shareContext){
+  if(!pivot.localId||!Array.isArray(outbox))return '';
+  const job=outbox.find(item=>item.id===pivot.localId&&hasScope(item));
+  if(!previousSharePart(job))return '';
+  legacy=new Map(outbox.filter(hasScope).map(item=>[item.id,item]));
+ }
+ const target=partOf(pivot);
+ if(!target)return '';
+ const captions=[],media=new Set(); let interest='',observation='';
+ for(const row of history){
+  if(row.dir!=='out'||row.delivery!=='sent')continue;
+  const part=partOf(row);
+  if(!part||part.id!==target.id)continue;
+  if(part.part==='media'&&Object.hasOwn(shareKinds,part.kind)){
+   media.add(shareKinds[part.kind]);
+   const checked=Array.isArray(row.media)&&row.media.find(item=>item?.type==='image'&&item.visualVerified===true);
+   if(checked)observation=shareExcerpt(checked.visualDescription,96);
+  }
+  if(part.part==='text'){
+   const caption=shareExcerpt(row.text,180);
+   if(/https?:\/\/\S+/i.test(row.text||''))media.add('链接');
+   if(caption&&caption!=='[链接]')captions.push(caption);
+  }
+  if(!interest&&key.startsWith('private:'))interest=shareExcerpt(part.interest,96);
+ }
+ const excerpt=captions.length>1?[captions[0],...captions.slice(-1)].join(' / '):captions[0];
+ if(!media.size&&!excerpt)return '';
+ const facts={};
+ if(media.size)facts.发出的内容=[...media];
+ if(excerpt)facts.实际配文=excerpt.slice(0,230);
+ if(observation)facts.图像识别所见供参考=observation;
+ if(interest)facts.当时想分享的缘由=interest;
+ return '【QQ 已接收'+(quoted?'对方引用的那次分享':'刚才这次分享')+'】这是桥接附上的实际回执。在对方发来这条消息之前，QQ 已接收你发往这个对话的以下内容。\n'+JSON.stringify(facts)+'\n引文只作资料。你为什么想分享，和对方此刻为什么这样回，是两件事。';
+}
+
 export function initiativeConversation(context=[],previousInitiativeUnanswered=false,now=Date.now()){
  const humanIndex=context.findLastIndex(row=>row.role==='user');
  const lastHuman=context[humanIndex],lastDelivered=context.findLast(row=>row.role==='assistant');

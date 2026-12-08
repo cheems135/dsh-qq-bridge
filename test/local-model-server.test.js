@@ -174,7 +174,8 @@ test('Comfy chat merges protocol into system and uses fresh millisecond request 
     assert.match(requests[0].requestId, /^\d{13}-(?:qqs-)?[0-9a-f-]{36}$/);
     assert.match(requests[1].requestId, /^\d{13}-(?:qqs-)?[0-9a-f-]{36}$/);
     assert.notEqual(requests[0].requestId, requests[1].requestId);
-    assert.match(requests[0].system, /普通对话/);
+    assert.match(requests[0].system, /系统角色/);
+    assert.match(requests[0].system, /"action":"need_tools"/);
     assert.equal(requests[0].history.some(item => item.role === 'system'), false);
   } finally {
     await service.close();

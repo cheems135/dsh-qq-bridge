@@ -2,6 +2,7 @@ import {mkdirSync,readFileSync,writeFileSync,readdirSync,existsSync,renameSync,r
 import {join,dirname,basename,relative,isAbsolute} from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
+import {drawingPaper,drawingBrush} from './feature-functions.js';
 const require=createRequire(import.meta.url),esc=s=>String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
 const number=(v,min=0,max=4096)=>{v=Number(v);if(!Number.isFinite(v)||v<min||v>max)throw Error('画笔坐标或尺寸无效');return v;};
 const color=v=>{if(v===undefined)return 'none';if(!/^(?:#[a-f\d]{3,8}|none|transparent|black|white|red|blue|green|pink|yellow|gray)$/i.test(v))throw Error('请使用颜色值，不接受外部资源');return v;};
@@ -16,7 +17,7 @@ export function drawingSvg(project){const shapes=(project.shapes||[]).map(s=>{
  }).join('');return '<svg xmlns="http://www.w3.org/2000/svg" width="'+project.width+'" height="'+project.height+'" viewBox="0 0 '+project.width+' '+project.height+'"><rect width="100%" height="100%" fill="'+color(project.background||'#ffffff')+'"/>'+shapes+'</svg>';
 }
 export async function renderDrawing(svg,file,{width,height,tempDir=join(dirname(file),'.renderer')}){mkdirSync(tempDir,{recursive:true});const chromium=require('./vendor/playwright-core').chromium,paths=['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','C:/Program Files/Google/Chrome/Application/chrome.exe'];const browser=await chromium.launch({headless:true,env:{...process.env,TEMP:tempDir,TMP:tempDir},artifactsDir:tempDir,...(paths.find(existsSync)?{executablePath:paths.find(existsSync)}:{} )});try{const page=await browser.newPage({viewport:{width,height}});await page.setContent('<style>html,body{margin:0;padding:0;background:transparent}</style>'+svg);await page.locator('svg').screenshot({path:file});}finally{await browser.close();}}
-export function createDrawingStudio({getRoot,render=renderDrawing,now=()=>Date.now()}={}){
+export function createDrawingStudio({getRoot,render=renderDrawing,now=()=>Date.now(),paperFor=drawingPaper,brushFor=drawingBrush}={}){
  const dir=c=>{const p=join(getRoot(),'drawings',createHash('sha256').update(JSON.stringify([c.accountId,c.personaId])).digest('hex').slice(0,24));mkdirSync(p,{recursive:true});return p;};
  const load=(c,id)=>{if(!/^[a-f\d-]{36}$/.test(id||''))throw Error('请使用当前画本的真实作品id');return JSON.parse(readFileSync(join(dir(c),id+'.json'),'utf8'));};
  const save=(c,p)=>{const file=join(dir(c),p.id+'.json'),tmp=file+'.tmp';writeFileSync(tmp,JSON.stringify(p));renameSync(tmp,file);};
@@ -38,9 +39,21 @@ export function createDrawingStudio({getRoot,render=renderDrawing,now=()=>Date.n
  }
  async function act(args,c){
   if(args.action==='list')return {ok:true,works:readdirSync(dir(c)).filter(n=>n.endsWith('.json')).map(n=>{const p=load(c,n.slice(0,-5)),file=join(dir(c),p.id+'.png');return {id:p.id,title:p.title,strokes:p.shapes.length,updatedAt:p.updatedAt,...(currentExport(p,file)?{file}:p.shapes.length?{needsRender:true}:{})};})};
-  if(args.action==='create'){const p={id:randomUUID(),title:String(args.title||'新画').slice(0,60),width:number(args.width||768,64,2048),height:number(args.height||768,64,2048),background:color(args.background||'#ffffff'),shapes:[],at:now(),updatedAt:now()};save(c,p);return {ok:true,id:p.id,width:p.width,height:p.height,strokes:0,substantive:false,coverage:'已建空白画布，尚未绘制'};}
+  if(args.action==='create'){
+    const paper=await paperFor({width:args.width,height:args.height,background:args.background},c);
+    const p={id:randomUUID(),title:String(args.title||'新画').slice(0,60),width:number(paper.width,64,2048),height:number(paper.height,64,2048),background:color(paper.background),shapes:[],at:now(),updatedAt:now()};
+    save(c,p);return {ok:true,id:p.id,width:p.width,height:p.height,strokes:0,substantive:false,coverage:'已建空白画布，尚未绘制'};
+  }
   const p=load(c,args.id);
-  if(args.action==='draw'){const shapes=Array.isArray(args.shapes)?args.shapes:[];if(!shapes.length||shapes.length>200||p.shapes.length+shapes.length>3000)throw Error('一次添加1到200笔，一幅画最多3000笔');const next={...p,shapes:[...p.shapes,...shapes],renderedStrokes:0,updatedAt:now()};drawingSvg(next);save(c,next);return {ok:true,id:p.id,strokes:next.shapes.length,substantive:false,coverage:'实际笔画已写入画本，render可查看并继续修改'};}
+  if(args.action==='draw'){
+    if(!Array.isArray(args.shapes)||!args.shapes.length||args.shapes.length>200)throw Error('一次添加1到200笔');
+    const shapes=await brushFor({shapes:args.shapes},c);
+    // Reload after the asynchronous brush so a concurrent stroke is preserved.
+    const latest=load(c,args.id);
+    if(!Array.isArray(shapes)||!shapes.length||shapes.length>200||latest.shapes.length+shapes.length>3000)throw Error('一次添加1到200笔，一幅画最多3000笔');
+    const next={...latest,shapes:[...latest.shapes,...shapes],renderedStrokes:0,updatedAt:now()};
+    drawingSvg(next);save(c,next);return {ok:true,id:p.id,strokes:next.shapes.length,substantive:false,coverage:'实际笔画已写入画本，render可查看并继续修改'};
+  }
   if(args.action!=='render')throw Error('未知绘画动作');
   if(!p.shapes.length)throw Error('空白画布不能算已完成作品');
   const svg=drawingSvg(p),sourceFile=join(dir(c),p.id+'.svg'),file=join(dir(c),p.id+'.png');

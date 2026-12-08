@@ -1,3 +1,5 @@
+import {detectWorkflowLoras} from './workflow-loras.js';
+
 const KEYS = ['prompt', 'negativePrompt', 'seed', 'image', 'images', 'imageEnabled', 'system', 'history', 'requestId', 'temperature', 'maxTokens'];
 const empty = () => ({node: '', field: ''});
 const linked = value => Array.isArray(value) && value.length === 2 && ['string','number'].includes(typeof value[0]) && Number.isInteger(value[1]);
@@ -191,5 +193,6 @@ export function inspectWorkflow(raw, objectInfo = {}, {filename = '',preferredKi
   if(!inputs.prompt.node)warnings.push('请确认用于接收本轮提示词的输入');
   if(selectedOutputs.length>1)warnings.push('存在多个输出节点，请选择要返回的结果');
   const manualOutputs=preferredKind==='chat'?Object.entries(api).map(([id,node])=>({node:id,field:'text',kind:'chat',manual:true,label:title(node,id)+' · 手动指定文本回执'})):[];
-  return {api,format,name:String(filename||'新工作流').replace(/^.*[\\/]/,'').replace(/\.json$/i,''),kind,inputs,candidates,outputs,manualOutputs,warnings:[...new Set(warnings)],errors:[...new Set(errors)],ready:!errors.length&&!!inputs.prompt.node&&selectedOutputs.length===1};
+  const loras = detectWorkflowLoras(api, ancestors);
+  return {api,loras,format,name:String(filename||'新工作流').replace(/^.*[\\/]/,'').replace(/\.json$/i,''),kind,inputs,candidates,outputs,manualOutputs,warnings:[...new Set(warnings)],errors:[...new Set(errors)],ready:!errors.length&&!!inputs.prompt.node&&selectedOutputs.length===1};
 }

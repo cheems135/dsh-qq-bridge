@@ -37,6 +37,19 @@ test('deduplication and tool receipts never truncate the current user request',(
  const huge=buildPromptContext([{role:'system',content:'角色。'},{role:'user',content:'不要截断'.repeat(2000)}],{withSections:true});const blocked=optimizeLocalContext(huge,{window:2048});assert.equal(blocked.context.requiredTooLarge,true);assert.ok(blocked.user===huge.user);
 });
 
+test('an identical paragraph in a saved persona cannot displace the live recipient binding during compaction',()=>{
+ const identity='当前联系人的绑定备注是纸飞机。',user='这颜色还挺好看的。';
+ const card='杯子收藏。'+'\n旧日见闻。'.repeat(320)+'\n\n'+identity;
+ const source=buildPromptContext([
+  {role:'system',_localContextKind:'persona',content:card},
+  {role:'system',_localContextKind:'identity',content:identity},
+  {role:'user',content:user}
+ ],{withSections:true});
+ const result=optimizeLocalContext(source,{window:2048,maxTokens:256,aggressive:true,budgetOverride:160,reset:true});
+ assert.equal(result.context.personaCompacted,true);assert.equal(result.system.split(identity).length-1,1);
+ assert.equal(result.user,user);assert.equal(source.systemSections[0].text,card);
+});
+
 test('compact protocols retain custom schemas and the manually selected workflow rule',()=>{
  const protocol=strictActionProtocol({image:{execute:()=>{},workflows:[{id:'draw-cat',name:'画猫工作流'}]},bridge_custom:{kind:'data',description:'自定义工具',parameters:{type:'object',properties:{requiredSpecial:{type:'string'}},required:['requiredSpecial']},execute:()=>{}}});
  const compact=compactLocalProtocol(protocol);assert.match(compact,/requiredSpecial/);assert.match(compact,/面板手动选中的当前工作流/);assert.doesNotMatch(compact,/draw-cat|workflowId|bridge_tools 参数/);

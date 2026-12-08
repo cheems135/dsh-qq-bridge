@@ -4,24 +4,35 @@ import {readFileSync} from 'node:fs';
 import {personaDecisionPrompt, cosplayPrompt} from '../dialogue-persona.js';
 import {DIALOGUE_ONLY_RULE,DRAFT_VOICE_RULE} from '../dialogue-only.js';
 
-test('the selected card reaches the decision context before a long self description', () => {
+test('a selected card is the sole authored identity even when a long self card is saved', () => {
   const self = '我喜欢看天气和云层。'.repeat(180);
   const card = '我会先留意材料的纹理。';
   const growth = '这位朋友在认真求助时更希望听到直接的意见。';
   const prompt = personaDecisionPrompt({self, card, growth, name:'阿衡'});
-  assert.ok(prompt.indexOf(card) < prompt.indexOf(self));
-  assert.ok(prompt.includes(self));
+  assert.ok(prompt.indexOf(card) < prompt.indexOf(growth));
+  assert.doesNotMatch(prompt, /空人设卡/);
+  assert.equal(prompt.includes(self),false);
   assert.equal(prompt.split(growth).length, 2);
   assert.equal(prompt.split(card).length, 2);
   assert.equal(cosplayPrompt({self, card, growth, name:'阿衡'}), prompt);
 });
 
+test('a shared claim in the card carries its source, and the saved card text is never rewritten',()=>{
+ const card='我喜欢画画。\n我们一起去过海边，你还记得那家面馆。';
+ const prompt=personaDecisionPrompt({card,name:'小满'});
+ assert.match(prompt,/我喜欢画画。/);
+ assert.match(prompt,/我们一起去过海边，你还记得那家面馆。\（卡内自述，未经对话核实\）/);
+ assert.match(prompt,/没有来源标注的共同经历说法不是已确立的事实/);
+ const sourced=personaDecisionPrompt({card,name:'小满',sources:[{label:'2026-01-02 的私聊',text:'我们一起去过海边'}]});
+ assert.match(sourced,/（来源：2026-01-02 的私聊）/);
+ assert.doesNotMatch(sourced,/那家面馆。\（卡内自述/);
+});
 test('switching to the empty self or a named empty card does not import another persona', () => {
   const self = '我一向重视守信。';
   const withoutCard = personaDecisionPrompt({self});
   const namedEmpty = personaDecisionPrompt({self, name:'未填写'});
   assert.ok(withoutCard.includes(self));
-  assert.doesNotMatch(withoutCard, /当前人设卡/);
+  assert.match(withoutCard, /当前人设卡：自我/);
   assert.ok(namedEmpty.includes(self));
   assert.match(namedEmpty, /未填写/);
   assert.doesNotMatch(namedEmpty, /去演|穿上的角色/);

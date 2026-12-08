@@ -4,6 +4,7 @@ import {operationRisk} from './life-permissions.js';
 const copy=x=>JSON.parse(JSON.stringify(x));
 const stable=x=>x&&typeof x==='object'?Array.isArray(x)?x.map(stable):Object.fromEntries(Object.keys(x).sort().filter(k=>x[k]!==undefined).map(k=>[k,stable(x[k])])):x;
 const digest=x=>createHash('sha256').update(JSON.stringify(stable(x))).digest('hex');
+export {digest as operationFingerprint};
 const clean=x=>String(x??'').trim();
 const scope=x=>[clean(x.accountId),clean(x.personaId),clean(x.ownerId)].join('\0');
 const isPaymentDecision=x=>x?.kind==='payment'||x?.effect==='payment'||x?.operation?.effect==='payment';

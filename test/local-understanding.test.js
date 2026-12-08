@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {understandingCandidate,understandLocalTurn,withLocalReading} from '../local-understanding.js';
 import {defaultLocalConfig} from '../local-config.js';
-test('quality default adds local semantic context without changing the original message or executing a tool',async()=>{
+test('the group pre-reader produces a reference without changing the original message or executing a tool',async()=>{
  assert.equal(defaultLocalConfig({}).dialoguePriority,'quality');
  const rows=[{role:'user',content:'想安静一点，选商场还是青禾公园？'},{role:'assistant',content:'第一个商场，第二个青禾公园。'},{role:'user',content:'那就这个，补药到很吵的地方'}],original=JSON.stringify(rows);let calls=0;
  const meaning=await understandLocalTurn(rows,{request:rows.at(-1).content,model:async options=>{calls++;assert.deepEqual(options.tools,[]);assert.equal(options.outputTokens,96);assert.ok(options.messages.every(row=>!row.content.includes('人设')));return '{"meaning":"我选择青禾公园","uncertain":false}';}});

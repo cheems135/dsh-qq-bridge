@@ -4,6 +4,8 @@ import {ownClauses, supportReading, supportGuide, socialBoundary, progressReadin
 
 // Independent implementation of contextual turn-taking, inspired by MaiBot's debounce
 // design and AIRI's explicit emotion states. No dialogue or keys leave this module.
+export const CONVERSATION_PAUSE_MS = 8 * 3600_000;
+
 export function companionConfig(value={}){
   const bubbles=Number(value.maxBubbles),chars=Number(value.maxReplyChars);
   return{enabled:value.enabled!==false,continuity:value.continuity!==false,respectPauses:value.respectPauses!==false,waitMode:['off','fast','natural','steady'].includes(value.waitMode)?value.waitMode:'natural',expressionMode:['reserved','relaxed','free'].includes(value.expressionMode)?value.expressionMode:'relaxed',casualInitiative:value.casualInitiative!==false,maxBubbles:Number.isFinite(bubbles)?Math.min(12,Math.max(0,Math.round(bubbles))):0,maxReplyChars:Number.isFinite(chars)?Math.min(8000,Math.max(0,Math.round(chars))):0,allowRepetition:value.allowRepetition!==false};
@@ -26,12 +28,16 @@ export function initiativeHint(config={}){
     '对方没回复时不连续发送同一种“理理我”，不把沉默当成自己被讨厌或出事的证据；对方明确暂停时遵守暂停。定时提示不是对方的新消息，不替对方编发言，不声称已经执行未发生的操作。',
   ].join('\n');
 }
+const explicitPause=/^(?:(?:先)?(?:别|不要)(?:再)?(?:(?:给我)?发(?:消息)?|回复(?:我)?|打扰(?:我)?)|勿扰|免打扰|安静一会儿?|等我(?:回来|忙完))[啦了啊呀哦哈～~]*$/u;
+export function requestedPauseActive(state, config, now = Date.now()) {
+  return !!state && !nudgeAllowed(state, config, now) && ownClauses(state.lastTopic || '').some(clause => explicitPause.test(clause));
+}
+
 export function conversationStep(previous={},text='',{now=Date.now(),personaId=''}={}){
   const input=String(text).trim().slice(0,900),old=previous.personaId===personaId&&now-(previous.lastSeen||0)<2*3600_000?previous:{};
   const clauses=ownClauses(input);
   const speech=clauses.join('，');
   const last=clauses.at(-1)||'';
-  const explicitPause=/^(?:(?:先)?(?:别|不要)(?:再)?(?:(?:给我)?发(?:消息)?|回复(?:我)?|打扰(?:我)?)|安静一会儿?|等我(?:回来|忙完))[啦了啊呀哦哈～~]*$/u;
   const farewell=/^(?:我(?:先|要|得)?(?:去忙|忙(?:一?会儿?|一下|了)?|(?:去)?睡(?:觉)?了?|下线|走了|(?:去)?开会|(?:去)?上课)|先不聊|回头聊|(?:晚点|明天)再(?:聊|说)|拜拜|晚安)[啦了啊呀哦哈～~]*$/u;
   const leaving=clauses.some(clause=>explicitPause.test(clause))||farewell.test(last);
   const stanceCorrection=/(?:^|[，,。！!]\s*)我(?:并|可|真)?(?:没(?:有)?|不是)(?:嫌你|怪你|催你|生气|在生气)/u.test(speech);
@@ -40,7 +46,7 @@ export function conversationStep(previous={},text='',{now=Date.now(),personaId='
   const redirect=/^算了[吧啊呀啦哦～~]*$/u.test(last)||clauses.some(clause=>/^(?:(?:我们|咱们)?换个?话题|先不说这个|先别继续|取消刚才|(?:先)?别(?:再)?(?:生成|发送))|^不用了[吧啊呀啦哦～~]*$/u.test(clause));
   const support=supportReading(clauses);
   const progress=progressReading(clauses);
-  const question=/[?？]|怎么|为什么|如何|多少|哪个|能不能|是否|是什么|什么意思|帮我|给我|发张|看看|查一下|对不对/.test(speech);
+  const question=/[\p{L}\p{N}]/u.test(speech)&&/[?？]|怎么|为什么|如何|多少|哪个|能不能|是否|是什么|什么意思|帮我|给我|发张|看看|查一下|对不对/.test(speech);
   const sameDifficulty=old.userAffect==='low'&&now-old.affectAt<20*60_000&&/^(?:还是|就(?:是)?)(?:刚才|之前|昨天)(?:说的)?那件事[啊呀啦哦。！!～~]*$/u.test(speech);
   const storytelling=sameDifficulty||/今天|刚才|刚刚|后来|结果|遇到|发生|跟你说/.test(speech);
   const focusOnSupport=support&&(support.mode!=='support'||!question);
@@ -55,7 +61,7 @@ export function conversationStep(previous={},text='',{now=Date.now(),personaId='
     else if(affect==='happy')intent='celebrate';
     else intent=storytelling?'listen':'chat';
   }
-  return{personaId,lastSeen:now,intent,userAffect:affect,affectAt:affect===old.userAffect?old.affectAt||now:now,pauseUntil:leaving?now+8*3600_000:0,
+  return{personaId,lastSeen:now,intent,userAffect:affect,affectAt:affect===old.userAffect?old.affectAt||now:now,pauseUntil:leaving?now+CONVERSATION_PAUSE_MS:0,
     ...(intent==='reframe'?{feedback:{repeatedLine,stanceCorrection}}:{}),
     ...(support?{support}:{}),
     ...(sameDifficulty?{sameDifficulty:true}:{}),

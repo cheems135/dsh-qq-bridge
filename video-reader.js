@@ -553,7 +553,7 @@ export function createVideoReader({
     const snapshot=action==='status'?playback.snapshot(id,scope):playback.control(id,action,{scope,at});if(action==='seek')entry.cursor=-Infinity;
     return {ok:true,...snapshot,sessionId:id,frames:[]};
   }
-  async function prepareStream(data,{signal,id,scope}){
+  async function prepareStream(data,{signal,id,scope,verifiedFile}){
     const runtime=runtimeNow(),config=configNow();if(!runtime.basicAvailable)throw videoError('视频抽帧工具未安装','VIDEO_RUNTIME');
     const directory=join(getCacheDir(),'videos','playback-'+randomUUID());mkdirSync(directory,{recursive:true});let ownedFile='',started=false,remote;
     const cleanup=()=>{remote?.close();try{if(ownedFile&&existsSync(ownedFile))unlinkSync(ownedFile);}catch{}try{rmdirSync(directory);}catch{}};
@@ -574,7 +574,9 @@ export function createVideoReader({
         if(parsed.ok!==true||typeof parsed.media!=='string')throw videoError('未取得可读取的网站视频文件','VIDEO_RESOURCE');
         const root=realpathSync(getCacheDir())+sep,candidate=realpathSync(parsed.media);if(!candidate.startsWith(root)||!existsSync(candidate)||!statSync(candidate).isFile()||statSync(candidate).size>ENHANCED_MAX_BYTES)throw videoError('网站视频文件未通过核对','VIDEO_INVALID');file=candidate;
       }else{
-        const material=await loadMedia(data,{getPlatformFile,fetchImpl,signal,maxBytes:ENHANCED_MAX_BYTES});throwIfAborted(signal);
+        const material=verifiedFile
+          ?await readPlatformResult({file:verifiedFile},{fetchImpl,signal,maxBytes:ENHANCED_MAX_BYTES})
+          :await loadMedia(data,{getPlatformFile,fetchImpl,signal,maxBytes:ENHANCED_MAX_BYTES});throwIfAborted(signal);
         ownedFile=join(directory,'input.mp4');writeFileSync(ownedFile,material.bytes);file=ownedFile;
       }
       const inputOptions=remote?.inputOptions||['-protocol_whitelist','file,pipe'];
@@ -623,7 +625,7 @@ export function createVideoReader({
   async function readContinuous(data={},options={}){
     const signal=options.signal||data.signal;throwIfAborted(signal);if(closed)throw abortError();
     const {scope,id}=streamIdentity(data);if(data.restart===true&&streams.has(id))discard(id);let entry=streams.get(id);
-    if(!entry){let pending=preparing.get(id);if(!pending){const controller=new AbortController(),combined=signal?AbortSignal.any([signal,controller.signal]):controller.signal;pending={controller,promise:null};pending.promise=prepareStream(data,{signal:combined,id,scope}).finally(()=>{if(preparing.get(id)===pending)preparing.delete(id);});preparing.set(id,pending);}entry=await pending.promise;}
+    if(!entry){let pending=preparing.get(id);if(!pending){const controller=new AbortController(),combined=signal?AbortSignal.any([signal,controller.signal]):controller.signal;pending={controller,promise:null};pending.promise=prepareStream(data,{signal:combined,id,scope,verifiedFile:options.verifiedFile}).finally(()=>{if(preparing.get(id)===pending)preparing.delete(id);});preparing.set(id,pending);}entry=await pending.promise;}
     throwIfAborted(signal);entry.usedAt=Date.now();
     const onPhone=isMobile(configNow()),transcribe=onPhone&&data.transcribe===true;
     const requestedStart=data.start===undefined?NaN:Number(data.start);

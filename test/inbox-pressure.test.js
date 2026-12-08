@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {selectIncomingBatch} from '../incoming-batch.js';
+import {selectIncomingBatch,incomingLedgerRows} from '../incoming-batch.js';
 import {retainInbox} from '../inbox-recovery.js';
 
 const source = readFileSync(new URL('../index.js', import.meta.url), 'utf8');
@@ -19,7 +19,7 @@ function host(previous = [], concurrency = 2) {
     lastSelfId:'99999', stopped: false, accountPaused: false, memoryHub: null,
     receiveQqFilePayload: p => p, sleepingPayload: () => false,
     incomingAllowed: () => true, prioritizeLocalQq() {}, extractIncoming: m => ({text:m[0].data.text}),
-    localReplyDelay: () => 100, segmentsOf: m => m, selectIncomingBatch,
+    localReplyDelay: () => 100, segmentsOf: m => m, selectIncomingBatch,incomingLedgerRows,
     setTimeout: fn => fn, clearTimeout() {}, queueMicrotask, Buffer, log() {},
     handlePayloadCore: async p => {calls.push(p);},
     saveFeatures() {

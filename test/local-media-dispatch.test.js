@@ -25,22 +25,67 @@ test('speech and video have the same dispatch and capability contract; negation 
  for(const request of ['别生成视频','生成视频的提示词怎么写','例如生成一段视频','“生成一段视频”是什么意思','视频工作流报错了','刚才生成的视频挺好看','生成一段视频的代码怎么写','你支持生成视频吗'])assert.equal(localVideoRequest(request),false,request);
  const both=localRequirements('生成一张图片和一段视频');assert.equal(both.image,true);assert.equal(both.video,true);
 });
-test('gateway executes requested photo or video once even when the model only claims it sent the media',async()=>{
- for(const kind of ['image','video']){
-  const dir=mkdtempSync(join(tmpdir(),'media-dispatch-')),graph=join(dir,'graph.json'),configFile=join(dir,'config.json');let executed=0,models=0;
-  writeFileSync(graph,'{}');writeFileSync(configFile,JSON.stringify({voiceEnabled:false,mediaDir:dir,workflowLibrary:[{id:kind+'-workflow',kind,name:'测试工作流',file:graph,inputs:{prompt:{node:'1',field:'text'}}}]}));
-  const service=createLocalModelServer({configFile,env:{LOCAL_AI_WORK_DIR:dir},logger:()=>{},model:async options=>{models++;if(options.purpose==='notice')return '我去给窗边那盆绿植找个好角度，稍等一下。';assert.ok(options.tools.some(t=>t.function.name===kind));return '我已经把窗边的绿植发给你了。';},runtime:{status:async()=>({reachable:true}),release:async()=>({freed:true}),run:async(workflow,args)=>{executed++;assert.equal(workflow,kind+'-workflow');assert.match(args.prompt,kind==='image'?/拍一张/:/视频/);const file=join(dir,kind==='image'?'picture.png':'clip.mp4');writeFileSync(file,kind==='image'?probeColorPng():Buffer.from('0000ftypisom'));return {ok:true,media:[{kind,file}]};}},fetchImpl:async()=>Response.json({loaded:false,busy:false,queue_running:[],queue_pending:[]})});
-  await listenLocalServer(service);
-  try{const base='http://127.0.0.1:'+service.server.address().port,response=await fetch(base+'/v1/local/turn',{method:'POST',body:JSON.stringify({messages:[{role:'user',content:kind==='image'?'再拍一张给我看':'生成一段绿植的视频'}]})}),result=await response.json();assert.equal(response.status,200,JSON.stringify(result));assert.equal(executed,1);assert.equal(result.attachments[0].kind,kind);assert.equal(result.receipts.filter(r=>r.ok).length,1);assert.doesNotMatch(result.text,/已经.*发给你/);assert.equal(models,1);}finally{service.server.closeAllConnections();await service.close();rmSync(dir,{recursive:true,force:true});}
+for(const kind of ['image','video','speech'])test('local QQ gateway executes '+kind+' only for a model action',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'media-choice-')),configFile=join(dir,'config.json');
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ writeFileSync(configFile,JSON.stringify({fastDialogue:false,mediaDir:dir}));
+ const request={image:'再拍张窗边绿植给我',video:'生成一段绿植的视频',speech:'发句语音给我听'}[kind];
+ const refusal='今天懒得整，我投绿植本人一票。';
+ const file=join(dir,{image:'plant.png',video:'plant.mp4',speech:'voice.wav'}[kind]);
+ writeFileSync(file,kind==='image'?probeColorPng():kind==='video'?Buffer.from('0000ftypisom'):Buffer.concat([Buffer.from('RIFF'),Buffer.alloc(4),Buffer.from('WAVE'),Buffer.alloc(40)]));
+ let choice='',calls=0;
+ const service=createLocalModelServer({configFile,env:{LOCAL_AI_WORK_DIR:dir},logger:()=>{},
+   fetchImpl:async()=>Response.json({queue_running:[],queue_pending:[]}),
+   tools:{[kind]:{execute:async()=>{calls++;return {ok:true,kind,file,media:[{kind,file}]};}}},
+   model:async options=>{
+     if(options.purpose==='notice')return '';
+     if(options.round>0)return refusal;
+     if(choice==='stale-claim')return '我已经把窗边的绿植发给你了。';
+     if(choice==='choose')return JSON.stringify({action:kind,arguments:kind==='speech'?{text:'绿植万岁。',final:true}:{prompt:'窗边绿植'}});
+     return choice==='skip'?'[skip]':refusal;
+   }
+ });
+ const base=await listenLocalServer(service);
+ t.after(async()=>{service.server.closeAllConnections();await service.close();});
+ for(choice of ['plain','skip','stale-claim','choose']){
+   const response=await fetch(base+'/v1/local/turn',{method:'POST',body:JSON.stringify({messages:[{role:'user',content:request}]})});
+   const result=await response.json();
+   assert.equal(response.status,200,JSON.stringify(result));
+   const expected=choice==='choose'?1:0;
+   assert.equal(calls,expected,choice);
+   assert.equal(result.attachments.length,expected,choice);
+   assert.deepEqual(result.receipts.filter(r=>r.ok).map(r=>r.tool),expected?[kind]:[],choice);
+   if(choice==='plain'||choice==='stale-claim')assert.equal(result.text,refusal);
  }
+ // Even a valid model action cannot override an explicit refusal of the medium.
+ choice='choose';
+ const declined={image:'别发图片，聊聊绿植就行',video:'别生成视频，聊聊绿植就行',speech:'别发语音，聊聊绿植就行'}[kind];
+ const denied=await fetch(base+'/v1/local/turn',{method:'POST',body:JSON.stringify({messages:[{role:'user',content:declined}]})});
+ const result=await denied.json();
+ assert.equal(denied.status,200,JSON.stringify(result));
+ assert.equal(calls,1);
+ assert.equal(result.attachments.length,0);
+ assert(result.receipts.some(r=>r.tool===kind&&!r.ok));
+ const unavailable=await fetch(base+'/v1/local/turn',{method:'POST',body:JSON.stringify({messages:[{role:'user',content:request}],turnContext:{unavailableMedia:[kind]}})});
+ const missing=await unavailable.json();assert.equal(unavailable.status,200,JSON.stringify(missing));assert.equal(calls,1);
+ assert.equal(missing.attachments.length,0);assert(missing.receipts.some(r=>r.tool===kind&&!r.ok));
 });
 
-test('a natural photo request with background and exclusions requires one actual execution even if the model only answers in prose',async()=>{
+test('a natural photo request keeps its visual constraints available when the model chooses an image',async t=>{
  const dir=mkdtempSync(join(tmpdir(),'photo-constraints-')),graph=join(dir,'graph.json'),configFile=join(dir,'config.json');
- const request='我想看看你的相片：在图书馆窗边，穿绿色外套，不要水印';let executions=0;
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const request='我想看看你的相片：在图书馆窗边，穿绿色外套，不要水印';
+ const prompts=[];
  writeFileSync(graph,'{}');writeFileSync(configFile,JSON.stringify({voiceEnabled:false,mediaDir:dir,workflowLibrary:[{id:'photo',kind:'image',name:'测试工作流',file:graph,inputs:{prompt:{node:'1',field:'text'}}}]}));
- const service=createLocalModelServer({configFile,env:{LOCAL_AI_WORK_DIR:dir},logger:()=>{},model:async options=>options.purpose==='notice'?'我去窗边找个好角度，等我一下。':'这就给你看看。',runtime:{status:async()=>({reachable:true}),release:async()=>({freed:true}),run:async(workflow,args)=>{executions++;assert.equal(workflow,'photo');assert.equal(args.prompt,request);const file=join(dir,'picture.png');writeFileSync(file,probeColorPng());return {ok:true,media:[{kind:'image',file}]};}},fetchImpl:async()=>Response.json({loaded:false,busy:false,queue_running:[],queue_pending:[]})});
- await listenLocalServer(service);
- try{const response=await fetch('http://127.0.0.1:'+service.server.address().port+'/v1/local/turn',{method:'POST',body:JSON.stringify({messages:[{role:'user',content:request}]})}),result=await response.json();assert.equal(response.status,200,JSON.stringify(result));assert.equal(result.mediaTask.source,'direct');assert.deepEqual(result.mediaTask.requested,['image']);assert.equal(executions,1);assert.equal(result.attachments.length,1);assert.equal(result.receipts.filter(r=>r.ok).length,1);}
- finally{service.server.closeAllConnections();await service.close();rmSync(dir,{recursive:true,force:true});}
+ const service=createLocalModelServer({configFile,env:{LOCAL_AI_WORK_DIR:dir},logger:()=>{},
+   model:async options=>options.purpose==='notice'?'':JSON.stringify({action:'image',arguments:{prompt:request}}),
+   runtime:{status:async()=>({reachable:true}),release:async()=>({freed:true}),run:async(workflow,args)=>{
+     assert.equal(workflow,'photo');prompts.push(args.prompt);const file=join(dir,'picture.png');writeFileSync(file,probeColorPng());return {ok:true,media:[{kind:'image',file}]};
+   }},fetchImpl:async()=>Response.json({loaded:false,busy:false,queue_running:[],queue_pending:[]})
+ });
+ const base=await listenLocalServer(service);
+ t.after(async()=>{service.server.closeAllConnections();await service.close();});
+ const response=await fetch(base+'/v1/local/turn',{method:'POST',body:JSON.stringify({messages:[{role:'user',content:request}]})});
+ const result=await response.json();assert.equal(response.status,200,JSON.stringify(result));assert.equal(result.mediaTask.source,'direct');assert.deepEqual(result.mediaTask.requested,['image']);
+ assert.deepEqual(prompts,[request]);assert.equal(result.attachments.length,1);assert.equal(result.receipts.filter(r=>r.ok).length,1);
 });

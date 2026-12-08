@@ -1,3 +1,5 @@
+import {invocationOutcome} from '../invocation-journal.js';
+import {nativeWriteIdentity} from '../qq-native-capabilities.js';
 import {toolActorIsOwner} from '../dialogue-persona.js';
 import {qqTurnMeta} from '../qq-turn-context.js';
 import {QQ_FILE_DESCRIPTION,QQ_FILE_PARAMETERS} from '../qq-file-transfer.js';
@@ -98,10 +100,12 @@ function makeHistoryHarness({
     personaVersion: state.personaVersion,
     key,
   });
-  const readQqHistory = functionFromIndex('readQqHistory', {toolActorIsOwner,
-    request,
+  const qqReadTargetDenial = functionFromIndex('qqReadTargetDenial', {settings,toolActorIsOwner,
     recordsAllowed: key => allowed.has(key),
     groupStopped: () => false,
+  });
+  const readQqHistory = functionFromIndex('readQqHistory', {qqReadTargetDenial,
+    request,
     randomUUID: () => `history-${++uuidSequence}`,
     qqForwardReader: forwardReader,
     segmentsOf,
@@ -391,8 +395,23 @@ function exactPrivateMessage(overrides = {}) {
   };
 }
 
+test('direct and delegated share tool audits retain transport arguments and omit the private reason',()=>{
+  const recorded=[];
+  const record=functionFromIndex('recordInvocation',{
+    invocationJournal:{record:event=>{recorded.push(event);return event;}},
+    foldAuxiliaryUsage:usage=>usage,usage:{},invocationCost:()=>0,
+  });
+  const args={action:'send',caption:'给你看',interest:'自己的念头'};
+  record({tool:'bridge_life_share',status:'started',arguments:args});
+  record({tool:'bridge_tools',status:'started',arguments:{action:'call',name:'bridge_life_share',arguments:args}});
+  assert.deepEqual(recorded[0].arguments,{action:'send',caption:'给你看'});
+  assert.deepEqual(recorded[1].arguments.arguments,recorded[0].arguments);
+  assert.equal(args.interest,'自己的念头');
+});
+
 test('delivery verification observes an exact readback without sending or changing sent state', async () => {
-  const job = privateDeliveryJob();
+  const acceptedAt = Date.now() - 25000;
+  const job = privateDeliveryJob({verification:{state:'pending',transport:'accepted',acceptedAt}});
   const harness = makeDeliveryHarness({
     job,
     response: async () => ({status: 'ok', data: {messages: [exactPrivateMessage()]}}),
@@ -405,6 +424,8 @@ test('delivery verification observes an exact readback without sending or changi
   assert.equal(summary.read, 'unknown');
   assert.equal(job.status, 'sent');
   assert.equal(job.verification.state, 'observed');
+  assert.equal(job.verification.acceptedAt, acceptedAt);
+  assert.ok(job.verification.checkedAt > acceptedAt);
   assert.equal(job.verification.attempts, 1);
   assert.deepEqual(harness.requestCalls, [[
     'get_friend_msg_history',
@@ -433,6 +454,7 @@ test('a same-ID content mismatch stays unconfirmed and never resends', async () 
   assert.equal(summary.state, 'unconfirmed');
   assert.equal(job.status, 'sent');
   assert.equal(job.verification.state, 'unconfirmed');
+  assert.ok(!Object.hasOwn(job.verification,'acceptedAt'));
   assert.match(job.verification.detail, /content does not match/);
   assert.ok(job.verification.nextCheckAt > Date.now());
   assert.deepEqual(harness.requestCalls.map(([name]) => name), ['get_friend_msg_history']);
@@ -517,7 +539,7 @@ test('recipient reply quotes are conservative for both private and group jobs', 
 test('real host tool middleware admits group QQ reads without invoking owner-only device context',async()=>{
  const marker="ctx.on('tools/execute',",start=indexSource.indexOf(marker)+marker.length;
  assert.ok(start>=marker.length);
- const dependencies={qqTurnMeta,runScheduledTool:(_key,_name,_args,execute)=>execute(),chats:new Map(),randomUUID:()=> 'invocation',invocationScope:()=>({}),recordInvocation:()=>{},invocationKind:()=> 'tool',settings:{activeAccountId:'account-a',localChat:{enabled:false}},currentOwnerToolDenial:()=>undefined,isPanelPhoneRead:()=>false,qqReadScope:()=>({accountId:'account-a',personaId:'persona-a'}),agencyContext:()=>{throw Error('owner device context must not run');},executionRuntime:{beginHost:()=>{throw Error('device operation runtime must not begin');},finish:()=>{}},apiModelScope:{run:(_scope,fn)=>fn()}};
+ const dependencies={qqTurnMeta,invocationOutcome,runScheduledTool:(_key,_name,_args,execute)=>execute(),chats:new Map(),randomUUID:()=> 'invocation',invocationScope:()=>({}),recordInvocation:()=>{},invocationKind:()=> 'tool',settings:{activeAccountId:'account-a',localChat:{enabled:false}},currentOwnerToolDenial:()=>undefined,isPanelPhoneRead:()=>false,qqReadScope:()=>({accountId:'account-a',personaId:'persona-a'}),agencyContext:()=>{throw Error('owner device context must not run');},executionRuntime:{beginHost:()=>{throw Error('device operation runtime must not begin');},finish:()=>{}},apiModelScope:{run:(_scope,fn)=>fn()}};
  const chat={sessionId:'group-session',key:'group:77777777',turns:new Map()};dependencies.chats.set(chat.sessionId,chat);
  let factory;for(let end=indexSource.indexOf('}',start);end>=0;end=indexSource.indexOf('}',end+1))try{factory=Function(...Object.keys(dependencies),'return ('+indexSource.slice(start,end+1)+');');break;}catch(error){if(!(error instanceof SyntaxError))throw error;}
  const middleware=factory(...Object.values(dependencies));
@@ -526,6 +548,6 @@ test('real host tool middleware admits group QQ reads without invoking owner-onl
 
 test('local QQ pack returns actual history image observations and has an explicit native capability tool',async()=>{
  const chat={key:'group:77777777',kind:'group',chatId:'77777777'},active={controller:new AbortController()},localTurns=new Map([[chat.key,active]]),scope={key:chat.key,accountId:'account-a',personaId:'persona-a',personaVersion:'v1'};
- const create=functionFromIndex('localQqTools',{QQ_FILE_DESCRIPTION,QQ_FILE_PARAMETERS,CONTEXT_RULES,CONTEXT_PARAMETERS,qqReadScope:()=>scope,stopped:false,accountPaused:false,localTurns,recordsAllowed:()=>true,groupStopped:()=>false,randomUUID:()=> 'invocation',recordInvocation:()=>{},qqNativeParameters:{type:'object'},executeNativeQq:async()=>({ok:true}),readQqHistory:async()=>({ok:true,parts:[{type:'image',mediaType:'image/png',data:PNG_BASE64[0]}],records:[]})});
+ const create=functionFromIndex('localQqTools',{invocationOutcome,nativeWriteIdentity,QQ_FILE_DESCRIPTION,QQ_FILE_PARAMETERS,CONTEXT_RULES,CONTEXT_PARAMETERS,qqReadScope:()=>scope,stopped:false,accountPaused:false,localTurns,recordsAllowed:()=>true,groupStopped:()=>false,randomUUID:()=> 'invocation',recordInvocation:()=>{},qqNativeParameters:{type:'object'},executeNativeQq:async()=>({ok:true}),readQqHistory:async()=>({ok:true,parts:[{type:'image',mediaType:'image/png',data:PNG_BASE64[0]}],records:[]})});
  const tools=create(chat,active);assert.ok(tools.bridge_qq_api);const result=await tools.bridge_qq_read.execute({action:'history'});assert.equal(result.localObservations[0].url,'data:image/png;base64,'+PNG_BASE64[0]);assert.equal(result.parts,undefined);active.controller.abort();await assert.rejects(tools.bridge_qq_read.execute({action:'history'}),/会话已变化/);
 });

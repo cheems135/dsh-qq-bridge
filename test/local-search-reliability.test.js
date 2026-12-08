@@ -39,7 +39,19 @@ test('180 second monitor checks current state only at the deadline and sends onc
  let fire,delay,checks=0;const events=[];const m=createTaskWaitMonitor({getStatus:async()=>{checks++;return {state:'queued'};},emit:e=>events.push(e),setTimer:(fn,ms)=>{fire=fn;delay=ms;return 1;}});m.start();m.start();assert.equal(delay,180000);assert.equal(checks,0);assert.equal(events.length,0);await fire();assert.equal(checks,1);assert.equal(events[0].status,'queued');assert.match(events[0].text,/排队/);m.stop();
 });
 test('deadline status distinguishes failed, running, unknown, and finished tasks',async()=>{
- for(const state of ['failed','running','unknown','done']){let fire;const events=[];const m=createTaskWaitMonitor({getStatus:async()=>({state}),emit:e=>events.push(e),setTimer:fn=>(fire=fn,1)});m.start();await fire();assert.equal(events.length,state==='done'?0:1);if(events.length){assert.equal(events[0].status,state);if(state==='unknown')assert.match(events[0].text,/暂时没能确认/);}m.stop();}
+ const halves={failed:['确实收到了失败的回音','最终结果有没有出来'],running:['确实还在执行','最后能不能出结果'],unknown:['没查到状态','还在不在跑']};
+ for(const state of ['failed','running','unknown','done']){let fire;const events=[];const m=createTaskWaitMonitor({getStatus:async()=>({state}),emit:e=>events.push(e),setTimer:fn=>(fire=fn,1)});m.start();await fire();assert.equal(events.length,state==='done'?0:1);if(events.length){assert.equal(events[0].status,state);assert.ok(events[0].text.includes(halves[state][0])&&events[0].text.includes(halves[state][1]),events[0].text);assert.doesNotMatch(events[0].text,/能确认的是：|还没确认的是：/);if(state==='unknown')assert.match(events[0].text,/状态没查出来/);}m.stop();}
+});
+test('the deadline notice reports the real reason category instead of one fixed sentence per state',async()=>{
+ let fire;const events=[];
+ const m=createTaskWaitMonitor({getStatus:async()=>({state:'failed',reason:'HTTP 401 unauthorized'}),emit:e=>events.push(e),setTimer:fn=>(fire=fn,1)});
+ m.start();await fire();
+ assert.equal(events[0].status,'failed');
+ assert.equal(events[0].category,'auth');
+ assert.match(events[0].text,/账号或密钥验证/);
+ assert.match(events[0].text,/最终结果有没有出来/);assert.doesNotMatch(events[0].text,/能确认的是：|还没确认的是：/);
+ assert.doesNotMatch(events[0].text,/401|unauthorized/);
+ m.stop();
 });
 test('finishing while the deadline check is pending suppresses stale notices',async()=>{
  let fire,resolve;const events=[];const m=createTaskWaitMonitor({getStatus:()=>new Promise(r=>resolve=r),emit:e=>events.push(e),setTimer:fn=>(fire=fn,1)});m.start();const checking=fire();m.stop();resolve({state:'running'});await checking;assert.deepEqual(events,[]);

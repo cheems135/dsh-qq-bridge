@@ -6,6 +6,10 @@ import {join} from 'node:path';
 import {extractIncoming,segmentsOf} from '../bridge-features.js';
 import {createQqImageInput,adaptQqVisionInput} from '../qq-image-input.js';
 import {mergeGroupWindow} from '../group-conversation.js';
+import {recentSharedTurnHint} from '../operation-context.js';
+import {recentSentMediaContext} from '../outgoing-media-evidence.js';
+import {isShortAcknowledgement,isShortClarification} from '../background-cost-policy.js';
+import {qqHumanWords} from '../qq-poke.js';
 const source=readFileSync(new URL('../index.js',import.meta.url),'utf8');
 function extract(name,deps){
  const start=source.search(new RegExp('^  (?:async )?function '+name+'\\(','m'));
@@ -21,7 +25,8 @@ function fixture({messages={},scopeChange=false}={}){
  const deps={settings:{activeAccountId:'a'},featureState:{outbox:[]},messages:[],qqReadScope:key=>({key,accountId:state.account,personaId:'p'}),request:async(_a,args)=>{calls.push(args.message_id);if(scopeChange)state.account='b';return messages[String(args.message_id)];},extractIncoming,imagePart:async data=>({type:'image',mediaType:'image/png',data:Buffer.from(await input.read(data)).toString('base64')}),createHash,recordedImages:()=>[],join,messagesDir:'/fixture',rememberQqMedia:(_key,p,index,s)=>{catalog.push({id:p.message_id+':'+index,segment:s});return p.message_id+':'+index;},groupSpeakerLabel:id=>id,readQuotedImageContext:(...args)=>read(...args)};
  read=extract('readQuotedImageContext',deps);
  const shared=extract('sharedContext',{extractIncoming,settings:{media:{link:false}},readQuotedImageContext:read});
- const content=extract('buildContent',{sharedContext:shared,qqHumanWords:s=>s.filter(x=>x.type==='text').map(x=>x.data.text).join('\n'),segmentsOf,rememberQqMedia:()=>'',settings:{owners:[]},messages:[],activePersona:()=>({id:'p'}),recentSentMediaContext:()=>''});
+ const history={settings:{owners:[],activeAccountId:state.account},activePersona:()=>({id:'p'}),featureState:deps.featureState,memories:{},messages:deps.messages,recordsAllowed:()=>true,qqHumanWords,segmentsOf,recentSharedTurnHint};
+ const content=extract('buildContent',{...history,sharedTurnHint:extract('sharedTurnHint',history),sharedContext:shared,rememberQqMedia:()=>'',recentSentMediaContext,isShortAcknowledgement,isShortClarification});
  return {read,content,catalog,calls};
 }
 const original=message=>({group_id:123456,user_id:234567,sender:{user_id:234567},message});

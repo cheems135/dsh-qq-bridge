@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {conversationExecutionGrounding} from '../initiative-grounding.js';
 import {explainFailure,failureFacts} from '../failure-expression.js';
+import {recipientIdentity} from '../contact-policy.js';
 import {createMediaTaskLifecycle} from '../media-task-lifecycle.js';
 
 const source = readFileSync(new URL('../index.js', import.meta.url), 'utf8');
@@ -94,15 +95,15 @@ test('failure to store a registration cannot start generation or leave an in-mem
 
 test('unknown generation explains once without retrying media or claiming QQ delivery',async()=>{
  const start=source.indexOf('  function mediaFailureNotice('),end=source.indexOf('  /* ---------------- 风控保护',start);
- const task={...owner,id:'img',kind:'image',auditId:'turn',status:'unknown',serviceTaskId:'remote'};
+ const task={...owner,chat:'private:24001',id:'img',kind:'image',auditId:'turn',status:'unknown',serviceTaskId:'remote'};
  const out=[];let finish,calls=0,scopeId='current';
- const deps={settings:{activeAccountId:'a'},activePersona:()=>({id:'p'}),featureState:{mediaTasks:[task]},
+ const deps={recipientIdentity,settings:{activeAccountId:'a',owners:['24001']},activePersona:()=>({id:'p'}),featureState:{mediaTasks:[task]},
   saveFeatures(){},personaContextIdentity:()=> 'rev',queueOutgoing:(c,parts)=>{out.push({c,text:parts[0]?.data?.text});return 'delivery';},
   explainFailure,failureFacts,conversationScope:()=>scopeId,stopped:false,accountPaused:false,auditById:()=>({userWords:'画一张猫'}),
   personaPromptText:()=> '当前测试人设',operationContext:()=>[],effectiveModel:()=>null,log(){},
   askModel:()=>{calls++;return calls%2===0?JSON.stringify({stage:'unknown',text:'那张猫还没回结果，我先等等，不重复画。'}):new Promise(resolve=>finish=resolve);}};
  const notice=Function(...Object.keys(deps),source.slice(start,end)+';return mediaFailureNotice;')(...Object.values(deps));
- const chat={key:scope.key,auditId:'turn',mediaTaskId:'img',turnKind:'user'};
+ const chat={key:task.chat,auditId:'turn',mediaTaskId:'img',turnKind:'user'};
  notice(chat,'image','unknown');notice(chat,'image','unknown');await new Promise(r=>setImmediate(r));
  assert.equal(calls,1);assert.equal(out.length,0,'wait for the actual explanation');
  finish(JSON.stringify({stage:'unknown',text:'那张猫还没回结果，我先等等，不重复画。'}));await new Promise(r=>setImmediate(r));

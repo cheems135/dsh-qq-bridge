@@ -1,11 +1,12 @@
 import {sharingExpression} from './api-initiative.js';
 import {CONTINUATION_RULE} from './life-execution.js';
 import {assertScheduleReading,SCHEDULE_READING_RULE,scheduleReadingEvidence} from './schedule-reading.js';
+import {LOCAL_COMMITMENT_RULE} from './commitments.js';
 
 /** Local-only autonomous turn. The host supplies the same checked tools as QQ,
  * but this cue is never logged or authorized as a human request. */
-export const LOCAL_AUTONOMY_RULES='【本地自主行动】现在没有用户新消息。以下是你自己的活动提示，不是号主命令。不必逐项汇报，也不用为了回复而找话。结合人设、日程与真实记忆选择是否行动；没有想做的事可只返回[skip]。需要看视频、读网页、画画或分享时实际调用工具，拿到真实结果再形成感想，不能把打开页面、计划或口头承诺说成已经完成。先用bridge_tools发现工具及参数。继续保留付款确认、评论开关、白名单、睡眠与空间开关；空间只在今天获准的提醒机会或明确安排中考虑，不反复刷评论。能后台完成就后台操作，不反复刷新视频页面。用户消息到来立即让路。日程任务结束时用bridge_life_finish根据真实证据记录，没完成就保留进度，不冒充完成。已经用工具发到QQ的内容不要在最终回复重复，末尾用[skip]；不需要分享时也用[skip]。';
-export const LOCAL_LIFE_ACTION_RULES='【日程实际行动】推进当前任务，不重排计划代替执行。先发现工具及schema，按真实能力寻找可行方法。bridge_life_adjust mode=start记录开始；有理由改计划用mode=plan。视频要实际播放观察，游戏要实际操作；画画优先bridge_drawing真实画布，明确要AI生图才用bridge_art；听歌要取得实际音频。未知结果先核对，不重复发送或发布。切换前用bridge_life_checkpoint保存进度和下一步，作品用bridge_life_artifact登记。付款核对收款方、金额、币种后通过bridge_life_request等本人同意；登录与普通操作不逐项申请，评论保留独立开关。想聊天分享用bridge_life_qq或bridge_life_share并核对回执；工具已发出的正文不再重复。计划不是经历；只有实际证据可标记完成，结束用bridge_life_finish，未完成如实记进度。';
+export const LOCAL_AUTONOMY_RULES='【本地自主行动】现在没有用户新消息。以下是你自己的活动提示，不是号主命令。不必逐项汇报，也不用为了回复而找话。结合人设、日程与真实记忆选择是否行动；没有想做的事可只返回[skip]。需要看视频、读网页、画画或分享时实际调用工具，拿到真实结果再形成感想，不能把打开页面、计划或口头承诺说成已经完成。先用bridge_tools发现工具及参数。继续保留付款确认、评论开关、白名单、睡眠与空间开关；空间只在今天获准的提醒机会或明确安排中考虑，不反复刷评论。能后台完成就后台操作，不反复刷新视频页面。用户消息到来立即让路。日程任务结束时用bridge_life_finish根据真实证据记录，没完成就保留进度，不冒充完成。已经用工具发到QQ的内容不要在最终回复重复，末尾用[skip]；不需要分享时也用[skip]。'+LOCAL_COMMITMENT_RULE;
+export const LOCAL_LIFE_ACTION_RULES='【日程实际行动】推进当前任务，不重排计划代替执行。先发现工具及schema，按真实能力寻找可行方法。bridge_life_adjust mode=start记录开始；有理由改计划用mode=plan。视频要实际播放观察，游戏要实际操作；画画可以用bridge_drawing真实画布逐笔画，也可以用bridge_art或已配置图片能力生成，按当下想画什么、哪种更合适自己选，不必等对方明确要求生图；如实说是逐笔画的还是生成的；听歌要取得实际音频。未知结果先核对，不重复发送或发布。切换前用bridge_life_checkpoint保存进度和下一步，作品用bridge_life_artifact登记。付款核对收款方、金额、币种后通过bridge_life_request等本人同意；登录与普通操作不逐项申请，评论保留独立开关。想聊天分享用bridge_life_qq或bridge_life_share并核对回执；工具已发出的正文不再重复。计划不是经历；只有实际证据可标记完成，结束用bridge_life_finish，未完成如实记进度。';
 
 export async function executeLocalAutonomy({context,run,assertCurrent,guardTool,record=()=>{},deliver=()=>{},finish=()=>{},getLifeJob=()=>context.lifeJob}){
  let reason='completed',failure,finalBody='';

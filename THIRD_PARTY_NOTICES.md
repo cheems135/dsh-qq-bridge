@@ -2,6 +2,11 @@
 
 ## Included software
 
+- **QuickJS / quickjs-emscripten 0.32.0** supplies the isolated JavaScript engine in `vendor/quickjs`. Jake Teton-Landis, Fabrice Bellard and Charlie Gordon license the library and engine under the MIT terms reproduced in `vendor/quickjs/LICENSE.txt`. The ESM bindings and synchronous release WASM are from the published npm archives. The bridge loads the adjacent WASM locally. Package imports in the core ESM files point to the vendored FFI types, and `runtime.mjs` supplies the local variant loader.
+  - [quickjs-emscripten-core 0.32.0](https://www.npmjs.com/package/quickjs-emscripten-core/v/0.32.0), npm integrity `sha512-QFnPfjFey8EqknSrSxe1hZrf1/8z7/6s1QzGOmKo6++02r7QRRX7ZoyNaZh7JuVjWsVW87KnQrbZqnHkOAzUyg==`.
+  - [@jitl/quickjs-wasmfile-release-sync 0.32.0](https://www.npmjs.com/package/@jitl/quickjs-wasmfile-release-sync/v/0.32.0), npm integrity `sha512-BKNDI/TPBfGlLNGYpLrhcDGXmIk4xHm4MRAisOBnOzpXVn9HZWsfmMAc9WMBrAHjvvds6HOikKeaOBKdPdpVrg==`.
+  - [@jitl/quickjs-ffi-types 0.32.0](https://www.npmjs.com/package/@jitl/quickjs-ffi-types/v/0.32.0), npm integrity `sha512-v9T+GQpmk43VDJ7d72sf0Nexhk+ArvtUihW27dy7lqAl0zBObFKtSBBIm5RBjwIhE8VwsPPm9PNuvPvNqLWUEg==`.
+
 - **video-watch-plus** — MIT, xinhailaopo and upstream contributors; pinned revision `8ca266f9cf9e5ffce7e9d424aa0e937a897b608d`.
   https://github.com/xinhailaopo/video-watch-plus/tree/8ca266f9cf9e5ffce7e9d424aa0e937a897b608d
   Selected video-watch probe, acoustic-analysis, hallucination-check and synthetic-fixture utilities are vendored under `vendor/video-watch-plus`, together with LICENSE, NOTICE and the upstream CFITCorporation/video-watch-skill MIT notice (Copyright 2026 CFITSec). Bridge orchestration in `tools/video_plus.py` is original integration code. Its configured local environment separately installs FFmpeg, ImageMagick, yt-dlp, faster-whisper, NumPy and the public Systran/faster-whisper-small model; binaries and model weights are not embedded in the bridge package. Tool metadata and licenses remain in their local installations. Public-link downloading does not import browser cookies.
@@ -113,3 +118,7 @@ Original: https://github.com/in1t1a1/astrbot_plugin_memewiki (in1t1a1). Snapshot
 ## LXGW WenKai Lite / 霞鹜文楷轻便版
 
 The private diary uses a locally bundled WOFF2 conversion of LXGWWenKaiLite-Regular.ttf (glyph outlines and font family unchanged), upstream Git blob b6a91870361ff0ddf5bb12d8327fda1948794074 from https://github.com/lxgw/LxgwWenKai-Lite. Original copyright and SIL Open Font License 1.1 terms are included verbatim in assets/fonts/OFL.txt. Font loading does not contact external font services.
+
+## QQ voice wire encoding (1.63.0-rc.41)
+
+silk-wasm 3.7.1 (MIT, https://github.com/idranme/silk-wasm) is bundled under vendor/silk-wasm with its LICENSE. The upstream npm package SHA-512 was verified before extraction. It locally encodes decoded audio to QQ SILK; no audio is uploaded to this dependency.

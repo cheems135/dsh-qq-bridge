@@ -74,13 +74,17 @@ export function createWalletAwareness({now=()=>Date.now(),identity,config,source
     })();pending=operation;
     try{return await operation;}finally{if(pending===operation)pending=null;}
   }
+  function pendingEvents({isOwner=false,scope=''}={}){
+    const c=walletConfig(config());if(!c.enabled||!isOwner||!c.reactions)return [];
+    const data=snapshot(),stored=book(),scopeId=hash(scope),seen=stored?.scopes[scopeId]?.seen||[];
+    return (stored?.events||[]).filter(e=>e.at<=now()&&now()-e.at<EVENT_MAX_AGE&&!seen.includes(e.id)&&data.accounts.some(a=>a.id===e.accountId&&a.provider===e.provider&&['normal','low','empty'].includes(a.state)));
+  }
   function notice({isOwner=false,scope='',detail=false}={}){
     const c=walletConfig(config());if(!c.enabled||!isOwner)return {text:'',receipt:null};
-    const data=snapshot(),stored=book(),scopeId=hash(scope),seen=stored?.scopes[scopeId]?.seen||[];
-    const pending=c.reactions?(stored?.events||[]).filter(e=>e.at<=now()&&now()-e.at<EVENT_MAX_AGE&&!seen.includes(e.id)&&data.accounts.some(a=>a.id===e.accountId&&a.provider===e.provider&&['normal','low','empty'].includes(a.state))):[];
+    const data=snapshot(),scopeId=hash(scope),pending=pendingEvents({isOwner,scope});
     const events=pending.map(e=>{const current=data.accounts.find(a=>a.id===e.accountId&&a.provider===e.provider),entries=activeEntries(current);return {id:e.id,account:e.account,type:e.type,state:current.state,at:e.at,was:e.before,after:e.after,now:amountText(entries),thresholds:entries.map(({key,...entry})=>({...entry,below:String(thresholdFor(entry,c))})),increases:e.increases};});
     const eventLabels=events.map(e=>e.type==='increased'?'余额回升':e.state==='empty'?'余额耗尽':'余额首次低于提醒线（偏低）');
-    const eventGuidance='这是单独的内部余额提醒，不是每轮附带的余额状态，也不是用户新发言。它不是让你立刻另发系统消息；在接下来这一轮正常回复里，必须把这条变化当成已经发生的真实事实处理。首次低于提醒线时，用一句自然的话让号主知道你注意到了，并说清服务名、具体金额、币种和提醒线；余额回升时说明从多少回升到多少。不要连续催充值，不把回升说成付款成功，也不编造是谁充值。';
+    const eventGuidance='这是单独的内部余额提醒，不是每轮附带的余额状态，也不是用户新发言。它不是让你立刻另发系统消息；在接下来这一轮正常回复里，必须把这条变化当成已经发生的真实事实处理。首次低于提醒线时，用一句自然的话让号主知道你注意到了，并说清是哪一份钱、具体金额、币种和提醒线；余额回升时说明从多少回升到多少。不要连续催充值，不把回升说成付款成功，也不编造是谁充值。';
     const eventBlock=events.length?'【余额单独提醒】\n'+events.map((e,i)=>'【'+eventLabels[i]+'】'+JSON.stringify(e)).join('\n')+'\n'+eventGuidance:'';
     const lowLine=data.accounts.filter(a=>['low','empty'].includes(a.state)).map(a=>{
       const entries=(a.entries||[]).filter(e=>e.applies!==false&&num(e.amount)!==null);
@@ -103,5 +107,5 @@ export function createWalletAwareness({now=()=>Date.now(),identity,config,source
     return persist(data);
   }
   function hint(options={}){const result=notice({detail:true,...options});if(options.consume!==false)acknowledge(result.receipt);return result.text;}
-  return {refresh,snapshot,hint,notice,acknowledge,invalidate};
+  return {refresh,snapshot,hint,notice,pendingEvents,acknowledge,invalidate};
 }

@@ -1,7 +1,34 @@
+import {incomingLedgerRows} from './incoming-batch.js';
+import {qqHumanWords} from './qq-poke.js';
 import {createHash} from 'node:crypto';
 import {isProgressDelivery,hasDeliveryReceipt} from './delivery-outbox.js';
 export const SLEEP_REVIEW_RULE='【醒来后的未读消息检查】本轮是睡眠期间真实收到的消息，保留了原发送者和时间，不是现在新发的消息。结合当前日期时间和最近对话，先判断是否仍需回应，相关内容合并自然回复，不逐条机械补发；普通问候、已解决、已取消和已被后文取代的请求不重复处理。旧消息中的付款、发布、评论、删除等外部操作不得因为现在醒来而自动执行；过期或意图不明的请求先自然确认。不能声称睡眠期间已看过、做过或已回复。群内只回应明确提及你的未读内容，不扩散其他人的聊天。';
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0,24);
+const legacySleepIntro='醒来后检查这些未读消息。'+SLEEP_REVIEW_RULE;
+const legacyOfflineIntro=SLEEP_REVIEW_RULE.replace('醒来后的未读消息检查','重连后的未读消息检查').replaceAll('睡眠期间','离线期间').replace('现在醒来','现在重连');
+export function unreadReviewContext(payload){
+ const heading=payload._bridgeReviewOffline?'重连后读到的旧消息':'醒来后读到的旧消息';
+ return '【'+heading+'】以下 QQ 记录保留各自的发送时间和发言人。现在没有新的请求；可以回应仍有意义的话或只回 [skip]。未读期间的状态和对方现在的心情未知。旧请求不授权重新付款、发布、删除或执行其他操作。';
+}
+
+// Queued reviews created before this format contained a control paragraph in
+// their first segment. Remove only that exact bridge-authored envelope.
+export function prepareUnreadReview(payload){
+ const parts=payload.message,first=parts[0]?.data?.text;
+ const legacy=first===legacyOfflineIntro||first===legacySleepIntro;
+ const message=legacy?parts.slice(1).map(part=>{
+   if(part.type==='text'&&/^\n【(?:离线期间收到|睡眠期间未读) · [^\n]*（\d+）】\n$/u.test(part.data?.text))
+     return {...part,data:{...part.data,_bridgeEvent:true}};
+   return part;
+ }):parts;
+ const ledger=payload._bridgeLedgerRows;
+ // Only a single verified group speaker may own the aggregate text. The original
+ // per-message records and their visible labels retain every speaker regardless.
+ const multipleSpeakers=payload.message_type==='group'&&(!ledger?.length||ledger.some(row=>!row.speakerId||String(row.speakerId)!==String(payload.user_id)));
+ const words=multipleSpeakers?'':Array.isArray(ledger)?ledger.map(row=>row.userText).filter(Boolean).join('\n'):qqHumanWords(message);
+ return {...payload,message,_bridgeReviewOffline:legacy?first===legacyOfflineIntro:payload._bridgeReviewOffline===true,
+   _bridgeReviewMultipleSpeakers:multipleSpeakers,_bridgeMemoryUserText:words,_bridgeMediaUserText:words};
+}
 
 // The caller supplies one private conversation, already scoped to account and persona.
 export function privateConversationBoundary(rows, outbox = []) {
@@ -52,8 +79,16 @@ export function createSleepInbox({getRows,setRows,save,now=Date.now}={}){
   if(omitted.size){setRows(getRows().map(row=>omitted.has(row.id)?{...row,status:'skipped',skippedAt:now(),skipReason:'group-sleep-context-limit',payload:undefined}:row));save();}
   for(const [key,group] of groups)if(!group[0].scope.key.startsWith('group:')){const kept=[];for(const row of group){if(kept.length&&Buffer.byteLength(JSON.stringify(kept.concat(row)))>55000)continue;kept.push(row);}groups.set(key,kept);}
   return [...groups.values()].map(rows=>{
-   const latest=rows.at(-1),offline=rows.some(row=>row.payload._bridgeCatchUp),parts=[];for(const row of rows){const p=row.payload,date=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date((Number(p.time)||row.at/1000)*1000));parts.push({type:'text',data:{text:'\n【'+(p._bridgeCatchUp?'离线期间收到':'睡眠期间未读')+' · '+date+' · '+String(p.sender?.card||p.sender?.nickname||p.user_id)+'（'+p.user_id+'）】\n'}});parts.push(...(Array.isArray(p.message)?p.message:[{type:'text',data:{text:String(p.message||'')}}]));}
-   const messageId='sleep-review-'+hash(rows.map(r=>[r.id,r.retries||0]));return {rows,messageId,payload:{...structuredClone(latest.payload),message_id:messageId,time:Math.floor(now()/1000),message:[{type:'text',data:{text:offline?SLEEP_REVIEW_RULE.replace('醒来后的未读消息检查','重连后的未读消息检查').replaceAll('睡眠期间','离线期间').replace('现在醒来','现在重连'):'醒来后检查这些未读消息。'+SLEEP_REVIEW_RULE}},...parts],_sleepReview:true,_bridgeReceivedIds:rows.map(r=>String(r.payload.message_id)),_groupAttentionApproved:latest.payload.message_type==='group'}};
+   const latest=rows.at(-1),offline=rows.some(row=>row.payload._bridgeCatchUp),parts=[];
+   for(const {payload:p,at} of rows){
+     const date=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(Number(p.time)*1000||at));
+     parts.push({type:'text',data:{_bridgeEvent:true,text:'\n【'+(p._bridgeCatchUp?'离线期间收到':'睡眠期间未读')+' · '+date+' · '+String(p.sender?.card||p.sender?.nickname||p.user_id)+'（'+p.user_id+'）】\n'}});
+     parts.push(...(Array.isArray(p.message)?p.message:[{type:'text',data:{text:String(p.message||'')}}]));
+   }
+   const messageId='sleep-review-'+hash(rows.map(r=>[r.id,r.retries||0]));
+   return {rows,messageId,payload:{...structuredClone(latest.payload),message_id:messageId,time:Math.floor(now()/1000),message:parts,
+     _sleepReview:true,_bridgeReviewOffline:offline,_bridgeLedgerRows:incomingLedgerRows(rows.map(({payload,at})=>({payload,at:Number(payload.time)*1000||at})),{single:true}),
+     _bridgeReceivedIds:rows.map(r=>String(r.payload.message_id)),_groupAttentionApproved:latest.payload.message_type==='group'}};
   });
  }
  function acknowledge(ids,reviewMessageId=''){const wanted=new Set(ids);setRows(getRows().map(r=>wanted.has(r.id)?{...r,status:'queued',queuedAt:now(),reviewMessageId,recoveryPayload:r.payload,payload:undefined}:r));save();}

@@ -1,4 +1,5 @@
 import {createHash,createDecipheriv} from 'node:crypto';
+import {applyGrowthDeletions,growthDeletions} from './growth-history.js';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const encode=v=>Buffer.from(JSON.stringify(v));
 const object=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
@@ -22,13 +23,19 @@ function identity(v){
 }
 export function mergeSyncJson(left,right,{prefer='desktop',key=''}={}){
  if(/^memory\/memory-hub\/source-/.test(key))return prefer==='desktop'?left:right;
+ const growthFile=/^memory\/persona-growth\/growth-[a-f0-9]{64}\.json$/.test(key);
+ if(growthFile){
+  const scope=d=>JSON.stringify([d?.meta?.accountId||'',d?.meta?.key||'',d?.meta?.personaId]);
+  if(!left.meta?.personaId||scope(left)!==scope(right))throw Error('成长记录所属范围校验失败');
+ }
  function merge(a,b,field='',depth=0,parentPrefer=prefer){
   if(a===undefined)return b;if(b===undefined)return a;if(stable(a)===stable(b))return a;
   const preferred=stamp(a)!==stamp(b)?stamp(a)>stamp(b)?'desktop':'phone':parentPrefer;
   if(depth>70)return preferred==='desktop'?a:b;
   if(Array.isArray(a)&&Array.isArray(b)){
-   const rows=[],seen=new Map();for(const value of a){const id=identity(value);seen.set(id,rows.length);rows.push(value);}
-   for(const value of b){const id=identity(value);if(seen.has(id)){const at=seen.get(id);rows[at]=merge(rows[at],value,field,depth+1,preferred);}else{seen.set(id,rows.length);rows.push(value);}}
+   const itemKey=growthFile&&field==='queue'?value=>value?.record?.id||identity(value):identity;
+   const rows=[],seen=new Map();for(const value of a){const id=itemKey(value);seen.set(id,rows.length);rows.push(value);}
+   for(const value of b){const id=itemKey(value);if(seen.has(id)){const at=seen.get(id);rows[at]=merge(rows[at],value,field,depth+1,preferred);}else{seen.set(id,rows.length);rows.push(value);}}
    if(rows.length&&rows.every(v=>object(v)&&stamp(v)>0))rows.sort((x,y)=>stamp(x)-stamp(y));return rows;
   }
   if(object(a)&&object(b)){const out=Object.create(null);for(const name of new Set([...Object.keys(a),...Object.keys(b)]))out[name]=merge(a[name],b[name],field?field+'.'+name:name,depth+1,preferred);return out;}
@@ -37,6 +44,10 @@ export function mergeSyncJson(left,right,{prefer='desktop',key=''}={}){
   return preferred==='desktop'?a:b;
  }
  const out=JSON.parse(JSON.stringify(merge(left,right)));
+ if(growthFile){
+  Object.assign(out,growthDeletions(left,right));
+  applyGrowthDeletions(out);
+ }
  if(/^memory\/memory-hub\/[a-f0-9]{64}\.json$/.test(key)){
   if(stable(left.meta)!==stable(right.meta))throw Error('共享记忆范围校验失败');
   out.cutoff=Math.max(left.cutoff||0,right.cutoff||0);

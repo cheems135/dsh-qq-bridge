@@ -1,17 +1,49 @@
 import {SOCIAL_SPEECH_RULES} from './social-voice.js';
 import {PROJECT_DECISION_RULE} from './project-loop.js';
+import {moodState} from './companion-mood.js';
 const bucket=action=>action==='explore'?'activities':action==='qzoneReply'?'qzoneReplies':['qzone','signature'].includes(action)?action:'chats';
 export function initiativePolicy(saved={},unlimited=false){
  const bound=(v,d,a,b)=>Number.isFinite(Number(v))?Math.min(b,Math.max(a,Number(v))):d;
  return {maxPerDay:Object.fromEntries(['chats','activities','qzone','signature','qzoneReplies'].map(k=>[k,unlimited?9999:bound(saved.maxPerDay?.[k],k==='activities'?bound(saved.maxPerDay?.chats,3,0,1000):['chats','qzoneReplies'].includes(k)?3:1,0,1000)])),minGapMinutes:unlimited?0:bound(saved.minGapMinutes,45,1,1440),...(unlimited?{unrestricted:true}:{})};
 }
-export function selectInitiative(candidates,state,config,{now=Date.now(),manual=false}={}){
+const CHAT_ACTIONS=new Set(['chat','share','phone','webshare','group']);
+const MOOD_GAP_FLOOR=45;
+const scaleBudget=(maxPerDay,factor)=>{
+ if(!maxPerDay||typeof maxPerDay!=='object')return maxPerDay;
+ return Object.fromEntries(Object.entries(maxPerDay).map(([key,value])=>{
+  const count=Number(value);
+  if(!Number.isFinite(count)||count<=0)return [key,count];
+  return [key,Math.max(1,Math.floor(count*factor))];
+ }));
+};
+// A low or withdrawn mood is a real state of this persona, not a prompt hint.
+// It changes the rhythm deterministically: a longer pause between proactive
+// moments, a smaller daily budget, and no chat-type initiative at all while
+// she is very low. A manual request is never blocked by it.
+export function initiativeMoodRhythm(mood,{now=Date.now(),config={}}={}){
+ if(!mood||typeof mood!=='object')return null;
+ const state=moodState(mood,now,config),dims=state.dims||{};
+ const drain=['sad','disappointed','heartache','worry'].reduce((sum,key)=>sum+(Number(dims[key])||0),0);
+ const score=Number(state.score);
+ const low=Math.min(1,Math.max(0,Math.max((62-score)/27,drain/70)));
+ if(low<0.25)return null;
+ return {low,minGapMinutes:Math.round(MOOD_GAP_FLOOR*(1+low)),maxPerDayFactor:1-0.5*low,blockChat:low>=0.8};
+}
+export function selectInitiative(candidates,state,config,{now=Date.now(),manual=false,mood=null,moodConfig={}}={}){
  const actions=state.actions||{},log=state.log||[];
+ const rhythm=manual?null:initiativeMoodRhythm(mood,{now,config:moodConfig});
+ const maxPerDay=rhythm?scaleBudget(config.maxPerDay,rhythm.maxPerDayFactor):config.maxPerDay;
  const eligible=candidates.filter(c=>{
-  const prior=actions[c.action]||{},kind=bucket(c.action),limit=config.maxPerDay?.[kind]??(kind==='activities'?config.maxPerDay?.chats:0)??0;if(!manual&&!config.unrestricted&&(state.counts?.[kind]||0)>=limit)return false;
+  const prior=actions[c.action]||{},kind=bucket(c.action),limit=maxPerDay?.[kind]??(kind==='activities'?maxPerDay?.chats:0)??0;if(!manual&&!config.unrestricted&&(state.counts?.[kind]||0)>=limit)return false;
   if(!manual&&!config.unrestricted&&prior.lastAt&&now-prior.lastAt<config.minGapMinutes*60000)return false;
   // A declined thought is not a sent message. Back off only this action.
   if(!manual&&!config.unrestricted&&prior.consideredAt&&now-prior.consideredAt<Math.max(3,Math.min(10,config.minGapMinutes))*60000)return false;
+  // The mood is a state, not a setting: its own pause and its silence apply
+  // even when the account itself runs without a proactive budget.
+  if(rhythm){
+   if(prior.lastAt&&now-prior.lastAt<rhythm.minGapMinutes*60000)return false;
+   if(rhythm.blockChat&&CHAT_ACTIONS.has(c.action))return false;
+  }
   return true;
  });
  // Rank context relevance, not how long a feature has been unused. All

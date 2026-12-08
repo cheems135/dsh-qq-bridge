@@ -70,16 +70,21 @@ export function hasActiveLoginWindow(state) {
 }
 
 export function currentQQLoginView({state, qr, verified, transportOpen, processFault, startupPhase, local}) {
-  const activeLogin=hasActiveLoginWindow(state);
+  const mismatch=!verified&&state.status==='account_mismatch';
+  const switching=!verified&&state.switchingLocal===true;
+  const activeLogin=!mismatch&&hasActiveLoginWindow(state);
   const qqLoggedIn=verified?true:state.qqLoggedIn;
+  const canRefreshQr=local&&!switching&&!mismatch&&!verified&&qqLoggedIn!==true&&state.webuiReachable===true&&
+    (activeLogin||state.status==='login_error');
   const startupError=verified||state.qqLoggedIn===true||activeLogin?'':processFault||'';
-  const loginPhase=verified?'ready':activeLogin?(state.status==='offline'?'waiting_qrcode':state.status):
+  const loginPhase=verified?'ready':switching?'switching_account':mismatch?'account_mismatch':['login_error','receiver_mismatch'].includes(state.status)?state.status:activeLogin?(state.status==='offline'?'waiting_qrcode':state.status):
     state.qqLoggedIn===true?'waiting_bridge':transportOpen?'verifying_receiver':
     startupError==='QQ_FILE_DAMAGED'?'qq_files_reported_damaged':
     startupError==='QQ_PROCESS_ENDED'?'qq_process_ended':startupPhase||state.status;
   return {qqLoggedIn,loginPhase,startupError,
-    canScan:local&&!verified&&activeLogin&&state.status!=='qrcode_scanned'&&state.status!=='initializing',
-    qrAvailable:local&&!verified&&activeLogin&&qr.available===true};
+    canRefreshQr,
+    canScan:canRefreshQr&&activeLogin&&!['qrcode_scanned','initializing','login_error'].includes(state.status),
+    qrAvailable:canRefreshQr&&qr.available===true&&!['qrcode_scanned','initializing','login_error'].includes(state.status)};
 }
 
 export async function startDesktopIfNeeded({canStart, transportReady, readStatus, start,quickLogin,delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))}) {
@@ -100,20 +105,40 @@ export async function startDesktopIfNeeded({canStart, transportReady, readStatus
 }
 
 // Local QQ authentication is independent of which device owns the chat bridge.
-export async function performLocalLogin({action,qq,readStatus,napcat,client,getQr,refreshQr,isStopped=()=>false,delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
-  if(!['start','restart'].includes(action))throw Error('不支持的本机登录操作');
+export async function performLocalLogin({action,qq,switchFrom,readStatus,napcat,client,getQr,refreshQr,isStopped=()=>false,delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
+  if(!['start','restart','switch'].includes(action))throw Error('不支持的本机登录操作');
   const hasAccount=/^\d{5,12}$/.test(String(qq||''));
   const check=()=>{if(isStopped())throw Error('插件已停止，本次登录操作已取消');};
   check();
+  const current=await readStatus();check();
+  if(action==='switch'){
+    if(!hasAccount||!/^\d{5,12}$/.test(switchFrom||'')||switchFrom===String(qq)||!napcat.switchAccount){
+      throw Error('请先确认当前和目标机器人 QQ 号，再切换本机登录。');
+    }
+    if(current.status!=='account_mismatch'||current.localQQ!==switchFrom){
+      throw Error('本机登录账号已经改变，请刷新连接页后再操作。');
+    }
+    const confirmCurrent=async()=>{
+      check();
+      const status=await client.getStatus();check();
+      if(!status.isLogin||status.isOffline||!status.coreReady||(await client.getLoginInfo()).uin!==switchFrom){
+        throw Error('本机 QQ 登录状态已改变，请重新核对。');
+      }
+      check();
+    };
+    const result=await napcat.switchAccount({port:client.webuiPort(),confirmCurrent,check});
+    check();
+    client.clear?.();
+    return {...result,via:'switch',message:'已提交登录请求。二维码出现后，请先在手机 QQ 切到 '+qq+' 再扫码。'};
+  }
+  if(current.status==='account_mismatch')throw Error(current.error||'请先切换到当前配置对应的机器人账号。');
   if(action==='restart'){
     if(!hasAccount)throw Error('无法确认当前机器人账号，未停止任何 QQ 进程；请先扫码登录或配置账号');
     await napcat.stop();await delay(900);check();
     const result=await napcat.start({manualVerification:true});
     return{...result,via:'restart',message:'已重新启动本机QQ登录服务。是否登录成功以QQ状态为准。'};
   }
-  const current=await readStatus();check();
   if(current.qqLoggedIn===true)return{already:true,started:false,scheduled:false,message:'本机QQ已登录。'};
-  if(current.status==='account_mismatch')throw Error(current.error||'请先切换到当前配置对应的机器人账号。');
   if(!current.webuiReachable){if(!hasAccount)throw Error('请先在 NapCat 启动 QQ 登录窗口，或配置机器人账号后再启动');return napcat.start({manualVerification:true});}
   if(current.status==='qrcode_scanned'||current.status==='initializing')return{scheduled:true,started:false,message:'QQ 正在完成登录，请在手机 QQ 查看确认提示。'};
   if((current.coreReady===false||current.status==='core_not_ready')&&!hasActiveLoginWindow(current)){
@@ -130,8 +155,10 @@ export async function performLocalLogin({action,qq,readStatus,napcat,client,getQ
   }
   const latest=await readStatus();check();
   if(latest.qqLoggedIn===true)return{already:true,started:false,scheduled:false,message:'本机QQ已登录。'};
-  if(latest.status==='qrcode_scanned')return{scheduled:true,started:false,message:'二维码已扫描，请在手机QQ完成登录确认。'};
+  if(latest.status==='account_mismatch')throw Error(latest.error||'本机登录账号已改变，请核对。');
+  if(latest.status==='qrcode_scanned'||latest.status==='initializing')return{scheduled:true,started:false,
+    message:latest.status==='initializing'?'QQ 正在初始化，消息连接尚未接通。':'请在手机 QQ 确认登录。'};
   const qr=await getQr();check();
   if(!qr.available){await refreshQr();check();const fresh=await getQr();if(!fresh.available)throw Error('QQ 尚未生成可用二维码，不能确认登录已准备好，请稍后检查或重启本机 QQ / NapCat。');}
-  return{scheduled:true,started:false,message:'本机QQ登录服务正在运行，请扫描当前二维码并在手机确认。'};
+  return{scheduled:true,started:false,message:hasAccount?'请先在手机 QQ 切到 '+qq+'，再扫描当前二维码。':'请用机器人账号的手机 QQ 扫码并确认。'};
 }

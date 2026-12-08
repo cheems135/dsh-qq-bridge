@@ -13,8 +13,24 @@ export function isShortClarification(words){
   /^(?:(?:你)?(?:刚才|刚刚|刚)?说(?:啥|什么)(?:呢|来着)?|(?:啥|什么)意思|(?:我)?没(?:听清(?:楚)?|听懂|明白你(?:的)?意思))[呀啊哦呢]?[。.!！?？]*$/u.test(text);
 }
 
+// Keep the actual speaker and recipient apart when extracting deterministic
+// media requests. The conversation model still receives the complete utterance.
+const ownPlan=/(?<![帮替给让叫请问])我(?:(?:想|要)?(?:自己(?!的)|亲自)|打算|准备(?!好)|计划|正要|(?:想|要)(?:把|给))/u;
+const assistantClause=/交给你|(?<![给跟和替帮向对为把拍送])你(?![的们])|(?:要不(?:然)?|不如|还是|请|麻烦|能不能|可不可以)(?:帮|替|给)我/u;
+// The negative syllable inside a second-person A-not-A invitation is not a veto.
+export const mediaQuestionText=value=>String(value??'').replace(/(你也?)要不要/gu,'$1愿意');
+export function mediaRequestWords(value){
+ return mediaQuestionText(value).replace(/[^，,。！？!?；;\n]+/gu,clause=>{
+  const plan=ownPlan.exec(clause);
+  if(!plan)return clause;
+  const rest=clause.slice(plan.index+plan[0].length);
+  const request=assistantClause.exec(rest);
+  return clause.slice(0,plan.index)+(request?' '+rest.slice(request.index):'');
+ });
+}
+
 export function mediaPreviewNeeded(words,context=[]){
- const text=String(words||'').trim();
+ const text=mediaRequestWords(words).trim();
  if(isShortAcknowledgement(text)){
   const last=context.at(-1);
   return last?.role==='assistant'&&mediaOffer.test(last.text||'')&&invitation.test(last.text||'')&&!negatedOffer.test(last.text||'');

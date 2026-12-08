@@ -72,3 +72,9 @@ test('a vent about an experience gets a reaction while a request for space leave
   assert.doesNotMatch(conversationHint(turn('你先听我说完')), /感受或看法/);
   assert.equal(turn('我就想吐槽两句，不过你能给我点建议吗？').support.mode,'advice');
 });
+
+test('a punctuation-only reaction leaves the preceding exchange open to interpretation', () => {
+  const previous = turn('猜猜我给你的头像挑了什么。');
+  for (const words of ['？', '??', '？！']) assert.equal(turn(words, previous).intent, 'chat');
+  for (const words of ['你认真的？', '为什么', '42？']) assert.equal(turn(words, previous).intent, 'answer');
+});

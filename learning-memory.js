@@ -67,16 +67,19 @@ export function createLearningMemory({storage,now=()=>Date.now(),config,allowed,
   function ledger(meta){const file='limit-'+hash(meta.accountId||'')+'.json';let value;try{value=storage.read(file);}catch(e){if(e.code!=='ENOENT')throw e;}const day=calendarNow(now()).day;if(value?.day!==day)value={day,active:0,passive:0,lastActiveAt:0};return {file,value};}
   function remember(d,status){d.status={...status,at:now()};d.log=[...d.log,d.status].slice(-60);save(d);}
   function commit(d,status,mutate){const next=clone(d);mutate(next);next.status={...status,at:now()};next.log=[...next.log,next.status].slice(-60);save(next);Object.assign(d,next);}
+  // Something she read and did not understand is worth coming back to on her own.
+  function noteUnresolved(meta,text){
+    if(!permitted(meta)||!cfg().enabled)return false;
+    const value=clean(redact(text),300);
+    if(value.length<8||dangerous.test(value))return false;
+    const d=get(meta);
+    d.topics=[...d.topics,{id:hash(value),text:value,at:now()}].filter((v,i,a)=>a.findIndex(x=>x.id===v.id)===i).slice(-10);
+    save(d);return true;
+  }
   function observe(meta,{sources=[],userWords='',reply='',id='',at=now()}={}){
     if(!permitted(meta)||!cfg().enabled||!cfg().passive)return {queued:false,reason:'被动学习已关闭'};
     const d=get(meta),source=sources.map(s=>learningSource({...s,text:redact(s.text),at:s.at||now()})).filter(Boolean).slice(0,3);
     const words=clean(redact(userWords),1500),observedAt=Number.isFinite(Number(at))&&Number(at)>0&&Number(at)<=now()?Number(at):now();
-    // An explicit correction of the immediately preceding reply is outcome
-    // evidence. Ordinary questions and mere disagreement are not scored.
-    const previous=(d.applications||[]).filter(a=>['generated','delivered'].includes(a.status)&&now()-a.at<30*60000).at(-1);
-    if(previous&&id&&/^(?:你(?:这次|刚才|又)?(?:说错了|理解错了|没理解|没懂|答非所问)|这(?:次|句|个回答|个说法).{0,8}(?:不对|不合适|错了)|不是这个意思)/.test(String(userWords||'').trim())){
-      feedback(meta,{id:previous.id,rating:-1,note:clean(userWords,300),sourceId:'correction:'+id,source:'user-correction'});
-    }
     if(words.length>=8&&!dangerous.test(words))source.push(learningSource({id:'dialogue:'+(id||hash(words)),type:/(?:以后|下次|别再|不要再|说错|正确的是|应该是|纠正|不要总|别老|这样说)/.test(words)?'feedback':'dialogue',text:words,at:observedAt}));
     const selected=source.filter(Boolean).filter(s=>!d.seen.includes(s.id));
     if(!selected.length)return {queued:false,reason:'没有新的可学习资料'};
@@ -134,10 +137,10 @@ export function createLearningMemory({storage,now=()=>Date.now(),config,allowed,
       commit(d,{state:'completed',mode:'active',query,added,updated:updates.length,reason:added?'已主动阅读并保存有来源的学习记忆':updates.length?'已重新核对来源并更新过期学习记忆':'已读到资料，但没有新的可靠经验'},next=>{next.items=[...next.items.map(old=>{const update=updates.find(i=>i.id===old.id);return update?{...update,mode:'active',query,used:old.used,lastUsedAt:old.lastUsedAt}:old;}),...additions].slice(-500);next.seen=[...new Set([...next.seen,...sources.map(s=>s.id)])].slice(-1500);});await notify(d);return {ok:true,added,updated:updates.length,query,reason:d.status.reason};
     }catch(e){if(e.code==='LOCAL_ANALYSIS_DEFERRED'){usage.value.active=Math.max(0,usage.value.active-1);usage.value.lastActiveAt=previousActiveAt;storage.write(usage.file,usage.value);if(d.epoch===epoch)remember(d,{state:'queued',mode:'active',reason:'本地聊天优先，后台学习稍后继续'});return {ok:false,skipped:'busy',reason:'本地聊天优先'};}if(d.epoch===epoch)remember(d,{state:e.message==='SUPERSEDED'?'cancelled':'failed',mode:'active',reason:reason(e)});return {ok:false,reason:reason(e)};}finally{running=false;}
   }
-  function recall(meta,query,{maxChars=1000,intent='',after=0,continuity=false,auditId='',history=[]}={}){
+  function recall(meta,query,{maxChars=1000,intent='',after=0,continuity=false,auditId='',history=[],privateCallbacks=false,callbackFloor=0}={}){
     if(!permitted(meta)||!cfg().enabled)return {text:'',ids:[],sources:[]};
     const local=get(meta),range=intent==='review'?memoryTimeRange(query,now()):null,documents=[...new Map([local,...all().filter(d=>permitted(d.meta)&&d.meta.accountId===meta.accountId)].map(d=>[name(d.meta),d])).values()];
-    const candidates=[],latestTaught=new Map(),taughtAt=item=>Number(item.source?.at)||Number(item.at)||0;
+    const candidates=[],callbackNotes=[],latestTaught=new Map(),taughtAt=item=>Number(item.source?.at)||Number(item.at)||0;
     for(const d of documents)if(d.meta.key===meta.key)for(const item of d.items){const concept=taughtConceptKey(item),previous=latestTaught.get(concept);if(concept&&(!previous||taughtAt(item)>taughtAt(previous)||taughtAt(item)===taughtAt(previous)&&item.at>previous.at))latestTaught.set(concept,item);}
     for(const d of documents)for(const item of d.items){
       const portable=portableLearning(item,{redact:value=>redact(value,meta)}),same=d.meta.key===meta.key,match=learningMatch(item,query,{history,now:now()}),reviewDue=Number(item.expiresAt)>0&&item.expiresAt<=now();
@@ -149,7 +152,16 @@ export function createLearningMemory({storage,now=()=>Date.now(),config,allowed,
       const dated=range&&item.at>=range.from&&item.at<range.until;
       if(range&&!dated&&!match.named)continue;
       if(item.effects?.suspended||local.suppressed.includes(hash(item.summary))||!same&&!portable||reviewDue&&!match.named&&!match.contextual&&!dated)continue;
-      if(match.score>0||dated)candidates.push({item,d,same,reviewDue,score:(match.score||1)+learningEffectScore(item)});
+      if(privateCallbacks&&same&&meta.key.startsWith('private:')&&item.userTaught&&['meme','expression'].includes(item.kind)){
+        // archived acknowledges the successful daybook copy; the teaching remains current.
+        if(!reviewDue&&taughtAt(item)>callbackFloor&&item.name&&item.quote){
+          callbackNotes.push({id:item.id,key:meta.key,kind:'taught',label:item.name,scene:item.summary,
+            cues:[item.when].filter(Boolean),avoid:item.avoid||'',at:taughtAt(item),accountId:d.meta.accountId||'',
+            sourceIds:[item.source.id],exchange:[{role:'user',text:item.quote}],positive:0});
+        }
+        if(!match.named&&!match.contextual&&!dated)continue;
+      }
+      if(match.score>0||dated)candidates.push({item,d,same,reviewDue,direct:match.named||match.contextual||dated,score:(match.score||1)+learningEffectScore(item)});
     }
     candidates.sort((a,b)=>b.score-a.score||a.item.used-b.item.used||b.item.at-a.item.at);
     const lines=[],ids=[],sources=[],saved=new Set(),seen=new Set();let used=0;
@@ -162,7 +174,8 @@ export function createLearningMemory({storage,now=()=>Date.now(),config,allowed,
     }
     for(const d of saved)save(d);
     if(auditId&&ids.length){local.applications||=[];let a=local.applications.find(a=>a.auditId===auditId);if(!a){a={id:'use-'+hash([name(meta),auditId]).slice(0,28),auditId,at:now(),sources:[],status:'retrieved'};local.applications.push(a);}a.sources=[...a.sources,...sources.filter(s=>!a.sources.some(old=>old.id===s.id&&old.scope===s.scope))];local.applications=local.applications.slice(-300);save(local);}
-    return {text:lines.join('\n'),ids,sources};
+    // The private selector ranks by this situation and limits what reaches the model.
+    return {text:lines.join('\n'),ids,sources,...(privateCallbacks?{directLearning:candidates.some(c=>c.direct&&ids.includes(c.item.id)),callbackNotes}:{})};
   }
   function recordUsage(meta,{auditId,sources=[]}={}){
     if(!permitted(meta)||!auditId||!sources.length)return false;const d=get(meta);d.applications||=[];
@@ -175,14 +188,42 @@ export function createLearningMemory({storage,now=()=>Date.now(),config,allowed,
     if(!['generated','delivered','silent','failed','unknown','cancelled'].includes(status))throw Error('无效的学习应用状态');
     if(a.status!=='delivered'||status==='delivered')a.status=status;if(reply)a.reply=clean(reply,900);a.messageIds=[...new Set([...(a.messageIds||[]),...messageIds.map(String)])].slice(-20);a.updatedAt=now();save(d);return true;
   }
-  function feedback(meta,{id,rating,note='',sourceId='',source='owner'}={}){
-    if(!permitted(meta))throw Error('学习范围不可用');const d=get(meta),a=d.applications?.find(a=>a.id===id||a.auditId===id);if(!a||!['generated','delivered'].includes(a.status))throw Error('请评价一条实际生成的具体答复');
-    if(![-1,1].includes(rating))throw Error('请选择有帮助或不合适');
-    const eventId=hash([a.id,sourceId||'owner-evaluation']);let changed=0;
-    for(const reference of a.sources){const origin=all().find(doc=>name(doc.meta)===reference.scope&&permitted(doc.meta)),item=origin?.items.find(item=>item.id===reference.id);if(item&&applyLearningFeedback(item,{id:eventId,rating,at:now(),note,source})){save(origin);changed++;}}
-    a.feedback={rating,note:clean(note,300),at:now(),sourceId};save(d);return {ok:true,changed};
+  function feedbackOptions(meta,row,docs){
+    return (row.sources||[]).flatMap(ref=>{
+      const origin=docs.get(ref.scope),item=origin?.items.find(i=>i.id===ref.id);
+      if(!item||origin.meta.key!==meta.key&&!portableLearning(item,{redact:value=>redact(value,meta)}))return [];
+      return [{kind:'memory',id:ref.id,scope:ref.scope,label:clean(item.summary,110)}];
+    });
   }
-  function snapshot(meta){if(!permitted(meta))return null;const d=get(meta),limit=ledger(meta).value;return {meta:clone(d.meta),items:clone(d.items).map(i=>({...i,subject:learningSubject(i.subject,i.kind,i.summary)})).reverse(),subjects:Object.fromEntries(LEARNING_SUBJECTS.map(subject=>[subject,d.items.filter(i=>learningSubject(i.subject,i.kind,i.summary)===subject).length])),pending:d.queue.map(q=>({id:q.id,at:q.at,attempts:q.attempts,nextRetryAt:q.nextRetryAt,sources:q.sources.map(s=>({title:s.title,url:s.url,type:s.type}))})),status:clone(d.status),log:clone(d.log).reverse(),archiveError:d.archiveError||'',limit,applications:clone((d.applications||[]).slice(-60)).reverse(),effects:{retrieved:d.items.reduce((n,i)=>n+(Number(i.used)||0),0),reviewed:(d.applications||[]).filter(a=>a.feedback).length,positive:d.items.reduce((n,i)=>n+(Number(i.effects?.positive)||0),0),negative:d.items.reduce((n,i)=>n+(Number(i.effects?.negative)||0),0),suspended:d.items.filter(i=>i.effects?.suspended).length,meaning:'召回、实际答复与本人评价分别记录，召回不等于正确应用'}};}
+  function feedbackDocuments(meta,rows){
+    const docs=new Map(),files=new Set(rows.flatMap(row=>(row.sources||[]).map(ref=>ref.scope)));
+    for(const file of files){
+      if(!/^[a-f0-9]{64}\.json$/.test(file))continue;
+      let doc=cache.get(file);
+      if(!doc){try{doc=storage.read(file);}catch(error){if(error.code==='ENOENT')continue;throw error;}}
+      if(doc?.meta&&name(doc.meta)===file&&doc.meta.accountId===meta.accountId&&permitted(doc.meta)){
+        cache.set(file,doc);docs.set(file,doc);
+      }
+    }
+    return docs;
+  }
+  function feedback(meta,{id,rating,note='',sourceId='',source='owner',target=null}={}){
+    if(!permitted(meta))throw Error('学习范围不可用');
+    const d=get(meta),a=d.applications?.find(a=>a.id===id||a.auditId===id);
+    if(!a||!['generated','delivered'].includes(a.status))throw Error('请评价一条实际生成的具体答复');
+    if(![-1,1].includes(rating))throw Error('请选择有帮助或不合适');
+    const evaluation={rating,note:clean(note,300),at:now(),sourceId};
+    if(target===null){a.replyFeedback=evaluation;save(d);return {ok:true,scope:'reply',changed:0};}
+    const docs=feedbackDocuments(meta,[a]);
+    const option=feedbackOptions(meta,a,docs).find(o=>o.kind===target?.kind&&o.scope===target.scope&&o.id===target.id);
+    if(!option)throw Error('这条资料不属于本轮可评价的参考');
+    const origin=docs.get(option.scope),item=origin.items.find(i=>i.id===option.id);
+    const changed=applyLearningFeedback(item,{...evaluation,id:hash([a.id,sourceId||'owner-evaluation']),source});
+    a.materialReviews=[...(a.materialReviews||[]).filter(r=>r.id!==option.id||r.scope!==option.scope),{id:option.id,scope:option.scope,...evaluation}];
+    if(origin!==d&&changed)save(origin);
+    save(d);return {ok:true,scope:'material',changed:Number(changed)};
+  }
+  function snapshot(meta){if(!permitted(meta))return null;const d=get(meta),limit=ledger(meta).value,apps=(d.applications||[]).slice(-60),docs=feedbackDocuments(meta,apps);return {meta:clone(d.meta),items:clone(d.items).map(i=>({...i,subject:learningSubject(i.subject,i.kind,i.summary)})).reverse(),subjects:Object.fromEntries(LEARNING_SUBJECTS.map(subject=>[subject,d.items.filter(i=>learningSubject(i.subject,i.kind,i.summary)===subject).length])),pending:d.queue.map(q=>({id:q.id,at:q.at,attempts:q.attempts,nextRetryAt:q.nextRetryAt,sources:q.sources.map(s=>({title:s.title,url:s.url,type:s.type}))})),status:clone(d.status),log:clone(d.log).reverse(),archiveError:d.archiveError||'',limit,applications:clone(apps).reverse().map(a=>({...a,feedbackOptions:feedbackOptions(meta,a,docs)})),effects:{retrieved:d.items.reduce((n,i)=>n+(Number(i.used)||0),0),reviewed:(d.applications||[]).filter(a=>a.feedback||a.replyFeedback||a.materialReviews?.length).length,positive:d.items.reduce((n,i)=>n+(Number(i.effects?.positive)||0),0),negative:d.items.reduce((n,i)=>n+(Number(i.effects?.negative)||0),0),suspended:d.items.filter(i=>i.effects?.suspended).length,meaning:'召回、实际答复与本人评价分别记录，召回不等于正确应用'}};}
   function edit(meta,{action,id}={}){
     if(!permitted(meta))throw Error('学习范围不可用');
     const local=get(meta),docs=[...new Map([local,...all().filter(d=>permitted(d.meta)&&d.meta.accountId===meta.accountId&&d.meta.key===meta.key)].map(d=>[name(d.meta),d])).values()];
@@ -196,5 +237,5 @@ export function createLearningMemory({storage,now=()=>Date.now(),config,allowed,
   function exportArchive({includePending=false}={}){return all().filter(d=>permitted(d.meta)).map(d=>({meta:{key:d.meta.key,personaId:d.meta.personaId},items:clone(d.items),seen:clone(d.seen),suppressed:clone(d.suppressed),...(includePending?{queue:clone(d.queue)}:{})}));}
   function restoreArchive(value,accountId){const docs=validateLearningArchive(value),writes=[];for(const input of docs){const meta={accountId,key:input.meta.key,personaId:input.meta.personaId};if(!permitted(meta))continue;const old=get(meta),next=clone(old),ids=new Set(next.items.map(i=>i.id));next.epoch=randomUUID();for(const item of input.items)if(!ids.has(item.id)&&!next.suppressed.includes(hash(item.summary))&&next.items.length<500){next.items.push(item);ids.add(item.id);}next.seen=[...new Set([...next.seen,...input.seen])].slice(-1500);for(const q of input.queue)if(!next.queue.some(x=>x.id===q.id)&&next.queue.length<120)next.queue.push(q);writes.push({old:clone(old),next});}let count=0;try{for(const {next}of writes){save(next);count++;}}catch(e){for(const {old}of writes.slice(0,count))save(old);throw e;}for(const {next}of writes)cache.set(name(next.meta),next);return count;}
   async function tick({activeAllowed=true}={}){if(running||closed)return;const entries=roles().filter(r=>permitted(r.meta));if(!entries.length)return;const selected=entries[round++%entries.length];await notify(get(selected.meta));let last=null;if(cfg().passive){for(let i=0;i<3;i++){const queued=entries.find(r=>get(r.meta).queue.some(q=>q.nextRetryAt<=now()));if(!queued)break;const result=await process(queued.meta);last=result;if(result.skipped==='busy')break;}}if(last)return last;if(activeAllowed)return active(selected.meta);}
-  return {observe,process,active,recall,recordUsage,recordOutcome,feedback,snapshot,edit,prune,tick,exportArchive,restoreArchive,reload:()=>{cache.clear();storage.reload?.();},notify:meta=>notify(get(meta)),scopes:()=>all().filter(d=>permitted(d.meta)).map(d=>clone(d.meta)),close:()=>{closed=true;},scopeId:name,busy:()=>running};
+  return {observe,noteUnresolved,process,active,recall,recordUsage,recordOutcome,feedback,snapshot,edit,prune,tick,exportArchive,restoreArchive,reload:()=>{cache.clear();storage.reload?.();},notify:meta=>notify(get(meta)),scopes:()=>all().filter(d=>permitted(d.meta)).map(d=>clone(d.meta)),close:()=>{closed=true;},scopeId:name,busy:()=>running};
 }

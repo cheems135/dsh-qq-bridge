@@ -1,6 +1,7 @@
 import {localImageMetadata} from './local-image-template.js';
 import {normalizeVoiceService} from './local-voice.js';
 import {normalizeParameterOverrides} from './workflow-parameters.js';
+import {normalizeWorkflowLoras} from './workflow-loras.js';
 import {existsSync, statSync} from 'node:fs';
 import {extname, isAbsolute, relative, resolve, sep} from 'node:path';
 
@@ -176,6 +177,7 @@ export function normalizeWorkflowSpec(spec = {}, name = 'workflow') {
     file,
     inputs,
     parameterOverrides:normalizeParameterOverrides(spec.parameterOverrides),
+    loras:normalizeWorkflowLoras(spec.loras),
     ...(kind==='image'?localImageMetadata(spec):kind==='video'?{triggerWords:String(spec.triggerWords||'').slice(0,4000)}:{}),
     output: {kind, node: outputNode, field: outputField},
     timeoutMs: finiteNumber(spec.timeoutMs, 600000, `${name}.timeoutMs`, 5000, 3600000, true),
@@ -226,6 +228,7 @@ export function normalizeWorkflowLibrary(value, legacyWorkflows = {}) {
       file: normalized.file,
       inputs: normalized.inputs,
       parameterOverrides:normalized.parameterOverrides,
+      loras:normalized.loras,
       output: {...normalized.output, kind:kind==='chat'?'text':kind},
       timeoutMs: normalized.timeoutMs,
       ...(kind==='image'?localImageMetadata(item):kind==='video'?{triggerWords:String(item.triggerWords||'').slice(0,4000)}:{}),

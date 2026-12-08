@@ -1,7 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
-import {selectReferenceSinging,singingUsedTitles,sameMusicReference,singingTitleKey} from '../singing-policy.js';
+import {mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {createHash} from 'node:crypto';
+import {prepareQqFileUpload} from '../qq-file-sharing.js';
+import {groupDeliverySegments} from '../group-identity.js';
+import {requestedAudioDelivery} from '../audio-delivery.js';
+import {selectReferenceSinging,singingUsedTitles,sameMusicReference,singingTitleKey,singingDeliveryIdentity,matchesSingingDelivery,usableCover} from '../singing-policy.js';
 import {singingSegment,parseSingingRequest} from '../singing-plan.js';
 import {qqParagraphGroups} from '../qq-reliability.js';
 import {randomUUID} from 'node:crypto';
@@ -56,7 +63,7 @@ test('real resolution with no reference never acquires audio, including a forged
 });
 test('both actual local and API render entrances reuse stock before any generator is touched',async()=>{
  for(const local of [false,true]){
-  let observed;const render=extract('renderVoiceFile',{serviceSource:()=>local?'local':'legacy',resolveSingingPlanFor:async()=>({action:'reuse',version:cover,title:cover.title,reference}),localAudioWorkflows:{isLocal:()=>{throw Error('no local generation');}}});
+  let observed;const render=extract('renderVoiceFile',{singingDeliveryIdentity,serviceSource:()=>local?'local':'legacy',resolveSingingPlanFor:async()=>({action:'reuse',version:cover,title:cover.title,reference}),localAudioWorkflows:{isLocal:()=>{throw Error('no local generation');}}});
   assert.equal(await render('','private:12345',{performance:'sing',onSingingPlan:p=>observed=p}),'saved.wav');assert.equal(observed.versionId,'stock');
  }
 });
@@ -81,10 +88,60 @@ test('reference recovery across restart uses the original same-persona music car
 test('the actual QQ queue refuses wrong-reference and repeated stock audio before dispatch, but allows ordinary speech',()=>{
  let current={title:source.title,versionId:cover.id,stockOnly:true},used=['做个神仙'],sent=0;
  const featureState={outbox:[],proactiveContacts:[]},audit={id:'turn',accountId:'a',status:'completed',outboxIds:[],singingReference:reference};
- const deps={featureState,settings:{activeAccountId:'a'},scheduledChatHeld:()=>false,lifeExecution:null,calendarMeta:()=>({}),activePersona:()=>({id:'p'}),deliveryScopeCurrent:()=>true,personaContextIdentity:()=> 'p',coverLibraryFor:()=>({isRejectedFile:()=>false}),auditById:()=>audit,deliveryCommitmentId:()=>'',calendarSafeText:v=>v,stripUnrequestedActions:v=>v,cleanOutgoingText:v=>v,groupStopped:()=>false,recipientDenial:()=>'',recordsAllowed:()=>true,wrongOwnerAddress:()=>false,qqParagraphGroups,randomUUID,singingDeliveryFor:()=>current,singingUsageFor:()=>used,singingTitleKey,singingPlanFor:()=>({title:source.title}),singingReferenceFor:()=>reference,privateInitiativeAllowed:()=>true,deliveryFingerprint:JSON.stringify,stopped:false,accountPaused:false,existingDelivery:()=>null,saveFeatures:()=>true,logDelivery:()=>{},flushOutbox:()=>{sent++;},log:()=>{}};
+ const deps={featureState,settings:{activeAccountId:'a'},scheduledChatHeld:()=>false,lifeExecution:null,calendarMeta:()=>({}),activePersona:()=>({id:'p'}),deliveryScopeCurrent:()=>true,personaContextIdentity:()=> 'p',coverLibraryFor:()=>({isRejectedFile:()=>false}),auditById:()=>audit,deliveryCommitmentId:()=>'',calendarSafeText:v=>v,stripUnrequestedActions:v=>v,cleanOutgoingText:v=>v,groupStopped:()=>false,recipientDenial:()=>'',recordsAllowed:()=>true,wrongOwnerAddress:()=>false,qqParagraphGroups,randomUUID,singingDeliveryFor:()=>current,singingUsageFor:()=>used,singingTitleKey,matchesSingingDelivery,singingSegment,singingPlanFor:()=>({action:'reuse',reference,title:source.title,version:cover}),singingReferenceFor:()=>reference,privateInitiativeAllowed:()=>true,deliveryFingerprint:JSON.stringify,stopped:false,accountPaused:false,existingDelivery:()=>null,saveFeatures:()=>true,logDelivery:()=>{},flushOutbox:()=>{sent++;},log:()=>{}};
  const queue=extract('queueOutgoing',deps),chat={key:'private:1',kind:'private',chatId:'1',auditId:'turn',turnKind:'user',mediaCaptionHandled:true};
  assert.equal(queue(chat,[{type:'record',data:{file:'saved.wav'}}]),null);assert.equal(sent,0);assert.match(audit.error,/重复/);
  current={title:'烂奇迹',referenceId:reference.id};assert.equal(queue(chat,[{type:'record',data:{file:'wrong.wav'}}]),null);assert.equal(sent,0);assert.match(audit.error,/不一致/);
- current={title:source.title,referenceId:reference.id};assert(queue(chat,[{type:'record',data:{file:'correct.wav'}}]));assert.equal(sent,1);
+ current=singingDeliveryIdentity({title:source.title,reference,version:cover});assert(queue(chat,[{type:'record',data:{file:'correct.wav'}}]));assert.equal(sent,1);
  current=null;assert(queue(chat,[{type:'record',data:{file:'speech.wav'}}]));assert.equal(sent,2);
+});
+
+test('an old generic shared webpage is not inherited as a new song reference; explicit arbitrary music sites remain usable',()=>{
+ const scope='scope',link='https://example.org/page',saved={id:'old-page',scope,input:{provider:'web',url:link},at:Date.now()-2*86400000};
+ const state={singingReferences:{scope:saved}},read=extract('singingReferenceFor',{conversationScope:()=>scope,musicContextByChat:new Map(),featureState:state,textHash:x=>x,messages:[],activePersona:()=>({id:'p'}),settings:{activeAccountId:'a'},extractIncoming:()=>({}),selectMusicInput:()=>null,singingHistoryScope:()=> 'history',parseSingingRequest});
+ assert.equal(read('private:1',{request:'唱《栀子花般的她》'}),null);
+ assert.equal(read('private:1',{request:'请唱这个 '+link}).id,saved.id);
+ saved.audioVerified=true;assert.equal(read('private:1',{request:'唱这个'}).id,saved.id);
+ saved.audioVerified=false;saved.at=Date.now();assert.equal(read('private:1',{request:'唱这个'}).id,saved.id);
+});
+
+test('in-flight work belongs to the recording AND requested segment, including a repeated share',()=>{
+ const clip={start:0,end:30}, sources=[source,{...source,segment:clip}];
+ const pending=[{id:'running',singing:singingDeliveryIdentity({title:source.title,artist:source.artist,reference})}];
+ assert.equal(selectReferenceSinging({reference,pending,sources,segment:clip}).action,'generate');
+ assert.equal(selectReferenceSinging({reference:{...reference,id:'another-share'},pending,sources}).action,'waiting');
+ const other={...source,artist:'另一位歌手',songId:'other-recording'};
+ const ref={id:'second-share',input:{id:other.songId,title:other.title,author:other.artist}};
+ assert.equal(selectReferenceSinging({reference:ref,pending,sources:[other]}).action,'generate');
+ const otherTake={...other,artist:source.artist};
+ assert.equal(selectReferenceSinging({reference:{...ref,input:{...ref.input,author:source.artist}},sources:[otherTake],versions:[cover],pending}).action,'generate');
+});
+
+test('song play, final identity check and real file-upload preparation keep the requested saved clip',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'qq-cover-format-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const filename=join(dir,'clip.wav'),bytes=Buffer.from('offline audio fixture');writeFileSync(filename,bytes);
+ const clip={start:0,end:30},right={...cover,file:filename,sha256:createHash('sha256').update(bytes).digest('hex'),sourceSong:{...source,segment:clip}};
+ const wrong={...cover,id:'wrong',artist:'其他歌手',sourceSong:{...source,songId:'other-recording'}};
+ const chat={key:'private:12345',kind:'private',chatId:'12345',isOwner:true};
+ const request='把这个前30秒的翻唱发成文件，我要下载保存',audit={id:'a1',accountId:'a',chat:chat.key,mediaUserWords:request,userWords:request,status:'completed',outboxIds:[],singingReference:reference};
+ const state={outbox:[],proactiveContacts:[],mediaTasks:[]},inventory=[wrong,right],get=id=>inventory.find(r=>r.id===id);
+ const deps={featureState:state,settings:{activeAccountId:'a',owners:['12345']},scheduledChatHeld:()=>false,lifeExecution:null,calendarMeta:()=>({}),activePersona:()=>({id:'p'}),deliveryScopeCurrent:()=>true,personaContextIdentity:()=> 'p',coverLibraryFor:()=>({get,isRejectedFile:()=>false}),auditById:()=>audit,deliveryCommitmentId:()=>'',calendarSafeText:v=>v,stripUnrequestedActions:v=>v,cleanOutgoingText:v=>v,groupStopped:()=>false,recipientDenial:()=>'',recordsAllowed:()=>true,wrongOwnerAddress:()=>false,qqParagraphGroups,randomUUID,singingUsageFor:()=>[],singingTitleKey,singingDeliveryIdentity,matchesSingingDelivery,selectReferenceSinging,singingSegment,singingPlanFor:(words,_key,opt)=>selectReferenceSinging({request:words,reference:opt.reference,segment:opt.segment,versions:inventory,sources:[source]}),singingReferenceFor:()=>reference,singingInventoryFor:()=>inventory,privateInitiativeAllowed:()=>true,deliveryFingerprint:JSON.stringify,stopped:false,accountPaused:false,existingDelivery:()=>null,saveFeatures:()=>true,logDelivery:()=>{},flushOutbox:()=>{},log:()=>{},toolActorIsOwner:()=>true,recentCoverInvocations:()=>[],usableCover,requestedAudioDelivery,pathToFileURL,publicCover:v=>v};
+ deps.singingDeliveryFor=extract('singingDeliveryFor',deps);
+ deps.queueOutgoing=extract('queueOutgoing',deps);
+ const play=extract('songLibraryAction',deps),context={key:chat.key,chat,meta:{kind:'user',auditId:audit.id,userWords:request}};
+ await assert.rejects(play({action:'play',id:wrong.id},context),/不一致/);
+ assert.equal(deps.queueOutgoing({...chat,auditId:audit.id,singing:singingDeliveryIdentity({title:wrong.title,version:wrong,reference})},[{type:'record',data:{file:wrong.file}}]),null);
+ assert.equal(state.outbox.length,0);
+ assert.equal((await play({action:'play',id:right.id},context)).queued,true);
+ const job=state.outbox[0];assert.equal(job.segments[0].type,'file');assert.equal(job.singing.versionId,right.id);
+ const verify=extract('verifiedCoverUpload',{...deps,realpathSync,createHash,readFileSync});
+ assert.equal(prepareQqFileUpload(job,f=>verify(f,job)).action,'upload_private_file');
+ assert.deepEqual(groupDeliverySegments(job.segments,{mode:'reply',senderId:'12345',messageId:'111'}),job.segments);
+ writeFileSync(filename,'changed');assert.throws(()=>prepareQqFileUpload(job,f=>verify(f,job)),/改变/);
+ const stockOnly=extract('songLibraryAction',{...deps,auditById:()=>null,singingReferenceFor:()=>null});
+ await assert.rejects(stockOnly({action:'play',id:wrong.id,title:wrong.title}, {...context,meta:{userWords:'把《另外一首歌》发给我'}}),/不一致/);
+ assert.equal(selectReferenceSinging({request:'我想听《做个神仙》',versions:[cover,{...wrong,sourceSong:source}]}).action,'clarify');
+ assert.equal(requestedAudioDelivery('我想听你唱这首','file'),'record');
+ assert.equal(requestedAudioDelivery('别发文件，我只想听','file'),'record');
+ assert.equal(requestedAudioDelivery('别忘了把音频发成文件'),'file');
 });

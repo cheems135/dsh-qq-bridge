@@ -90,13 +90,24 @@ export function runningHubImageUrls(value){
  walk(value);return [...found];
 }
 export async function runningHubResults({request,config,taskId,state,wait=ms=>new Promise(r=>setTimeout(r,ms))}){
- let urls=runningHubImageUrls(state?.results||state?.data||[]);
+ let urls=runningHubImageUrls([state?.results,state?.data]);
  const receipts=[];
+ let emptyReads=0;
  for(let attempt=0;!urls.length&&attempt<3;attempt++){
   if(attempt)await wait(1500);
-  try{const result=await request(config,'/task/openapi/outputs',{apiKey:config.apiKey,taskId});receipts.push(result);urls=runningHubImageUrls(result.data||result.results||[]);}catch(error){receipts.push({error:String(error.message).slice(0,180)});}
+  try{
+   const result=await request(config,'/task/openapi/outputs',{apiKey:config.apiKey,taskId});
+   const outputs=[result?.data,result?.results].filter(value=>value!=null);
+   receipts.push(result);
+   urls=runningHubImageUrls(outputs);
+   if(outputs.length&&outputs.every(value=>Array.isArray(value)&&value.length===0))emptyReads++;
+  }catch(error){
+   receipts.push({readFailed:true});
+   if(error?.name==='AbortError'||error?.retryable===false)break;
+  }
  }
  if(urls.length)return {urls,receipts};
+ if(emptyReads<3)throw Object.assign(Error('原任务已受理，但还没有读到可靠的图片结果。'),{code:'IMAGE_OUTPUT_UNCONFIRMED',taskId,deliveryUnknown:true,outputReceipts:receipts});
  throw Object.assign(Error('生成平台已结束任务，但没有返回可用图片。已核查原任务结果，不会重新提交扣费；请检查应用输出节点。任务 '+taskId),{code:'IMAGE_EMPTY_OUTPUT',taskId,deliveryUnknown:true,requiresReview:true,billing:state?.usage||state?.data?.usage||null,outputReceipts:receipts});
 }
 export async function downloadRunningHubImage({urls,taskId,sniffImage,refresh,fetchImpl=fetch}){

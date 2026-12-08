@@ -1,9 +1,67 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createBrowserController} from '../browser-controller.js';
 import {createAgentCapabilities} from '../agent-capabilities.js';
 import {createExecutionRuntime,operationEffect} from '../execution-runtime.js';
 import {createLifeExecution,reconcileDeliveredLifeShares,reconcileVerifiedLifeOperations} from '../life-execution.js';
+
+test('browser direction sequences are delivered in order; incomplete delivery keeps an uncertain receipt',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'qq-direction-test-'));
+ const rows=[],pressed=[];
+ const runtime=createExecutionRuntime({policy:{check:()=>({}),consume:()=>{}},metaFor:()=>({}),getLife:()=>null,journal:row=>rows.push(row)});
+ let broken='';
+ const page={url:()=> 'https://example.org/',evaluate:async()=>({}),waitForTimeout:async()=>{},keyboard:{press:async key=>{
+  if(key===broken||key==='BadKey')throw Error('keyboard.press: Unknown key: "'+key+'"');
+  pressed.push(key);
+ }}};
+ const session={pages:()=>[page],close:async()=>{},storageState:async()=>({cookies:[]})};
+ const browser=createBrowserController({getDataDir:()=>dir,getCacheDir:()=>dir,getEngine:()=> 'dsh',
+  chromium:{launchPersistentContext:async()=>session},beforeAction:(args,c)=>runtime.begin(c.exec,c,{...args,toolName:'bridge_browser'})});
+ t.after(async()=>{await browser.close();rmSync(dir,{recursive:true,force:true});});
+ const perform=async key=>{
+  const args={action:'press',key},exec={name:'bridge_browser',arguments:args},c={exec,accountId:'a',personaId:'p',sessionId:'s'};
+  try{const result=await browser.act(args,c);runtime.finish(exec,c,result);}
+  catch(e){runtime.finish(exec,c,null,{error:e.message});throw e;}
+ };
+ await perform('ArrowLeft ArrowDown ArrowLeft ArrowDown');
+ await perform('Control+a');await perform(' ');
+ assert.deepEqual(pressed,['ArrowLeft','ArrowDown','ArrowLeft','ArrowDown','Control+a',' ']);
+ const count=rows.length;
+ await assert.rejects(perform('ArrowDown Enter'),/分别调用/);
+ assert.equal(rows.length,count);
+ await assert.rejects(perform('BadKey'),/Unknown key/);
+ assert.equal(rows.at(-1).status,'not_applied');
+ broken='ArrowDown';
+ await assert.rejects(perform('ArrowRight ArrowDown ArrowDown'),/Unknown key/);
+ assert.deepEqual(pressed.slice(6),['ArrowRight']);assert.equal(rows.at(-1).status,'unknown');
+ // A host wrapper can already be tracking the operation at validation time.
+ const definitions=new Map();
+ const wrapped=createAgentCapabilities({ctx:{get:k=>k==='tools'?{register:def=>definitions.set(def.name,def)}:null},getConfig:()=>({enabled:true}),
+  getContext:()=>({accountId:'a',personaId:'p',sessionId:'s'}),authorize:()=>true,browser,desktop:{},audio:{},getPhone:()=>({}),
+  services:{beforeTool:(args,c,exec)=>runtime.begin(exec,c,args),afterTool:(_args,c,outcome)=>runtime.finish(outcome.exec,c,outcome.result,outcome)}});
+ wrapped.start();
+ const press=key=>definitions.get('bridge_browser').execute({action:'press',key},{name:'bridge_browser',arguments:{action:'press',key}});
+ for(const key of ['ArrowLeft Enter','ArrowDown\nArrowDown']){
+  await assert.rejects(press(key),{code:'BROWSER_PRESS_INPUT_INVALID'});
+  assert.equal(rows.at(-1).status,'not_applied');
+ }
+ await assert.rejects(press('ArrowRight ArrowDown'),/Unknown key/);
+ assert.equal(rows.at(-1).status,'unknown');assert.deepEqual(pressed.slice(7),['ArrowRight']);
+});
+
+test('only matching receipts for a legacy undelivered direction sequence clear the uncertain step',()=>{
+ const meta={accountId:'a',personaId:'p'},error='keyboard.press: Unknown key: "ArrowLeft ArrowDown"';
+ const op={id:'op',...meta,tool:'bridge_browser',effect:'gesture',action:'press',target:'game',status:'unknown',error};
+ const step={key:'op',tool:op.tool,effect:op.effect,target:op.target,status:'unknown',evidence:{operationId:'op',error}};
+ const state={jobs:[{status:'incomplete',meta,steps:[step]}]};
+ assert.equal(reconcileVerifiedLifeOperations(state,[{...op,error:'keyboard.press: Target closed'}]),0);
+ assert.equal(reconcileVerifiedLifeOperations(state,[{...op,personaId:'another'}]),0);
+ assert.equal(reconcileVerifiedLifeOperations(state,[op]),1);
+ assert.equal(step.status,'not_applied');assert.equal(state.jobs[0].status,'incomplete');
+});
 
 test('the same host execution finishes QQ sends and browser observations',async()=>{
  const definitions=new Map(),journal=[],steps=[];

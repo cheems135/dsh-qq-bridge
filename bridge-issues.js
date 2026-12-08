@@ -25,6 +25,19 @@ export function createBridgeIssues({getRows=()=>[],setRows=()=>{},save=()=>{},no
 }
 
 export function unresolvedLocalReceipts(receipts=[]){
- const last=new Map();for(const row of receipts){const previous=last.get(row.tool);if(previous&&!previous.rejected&&!previous.duplicate&&!previous.limited&&(row.rejected||row.duplicate||row.limited))continue;last.set(row.tool,row);}
- return [...last.values()].filter(r=>r.ok===false);
+ const last=new Map(),unknown=new Set(),unknownByInvocation=new Map();
+ for(const row of receipts){
+  if(row.informational)continue;
+  const tool=row.routedTool||row.tool,previous=last.get(tool);
+  if(!row.rejected&&!row.duplicate&&!row.limited){
+   const invocation=row.invocationId&&JSON.stringify([tool,row.invocationId]);
+   if(row.ok===false&&(row.deliveryUnknown||row.errorPhase==='unknown')){
+    if(invocation)unknownByInvocation.set(invocation,row);else unknown.add(row);
+   }else if(invocation&&typeof row.ok==='boolean')unknownByInvocation.delete(invocation);
+  }
+  if(previous&&!previous.rejected&&!previous.duplicate&&!previous.limited&&(row.rejected||row.duplicate||row.limited))continue;
+  last.set(tool,row);
+ }
+ for(const row of unknownByInvocation.values())unknown.add(row);
+ return receipts.filter(row=>unknown.has(row)||(row.ok===false&&last.get(row.routedTool||row.tool)===row));
 }

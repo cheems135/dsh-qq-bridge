@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {manualLoginNotice,loginHold,recordLoginHold,recordUserLoginHold,releaseLoginHold,preserveLoginWindow,loginControlRequestStatus} from '../local-login.js';
+import {currentQQLoginView,performLocalLogin,manualLoginNotice,loginHold,recordLoginHold,recordUserLoginHold,releaseLoginHold,preserveLoginWindow,loginControlRequestStatus} from '../local-login.js';
 import {bindQueuedSenders,knownUnsentRetry} from '../delivery-outbox.js';
 
 const source=readFileSync(new URL('../index.js',import.meta.url),'utf8');
@@ -21,7 +21,7 @@ test('only a bound bot_offline notice with explicit instructions requires human 
   assert.equal(manualLoginNotice(offline,undefined),'');
 });
 
-function connectionFixture(){
+function connectionFixture(target=null,login=null){
   const body=source.match(/^  function connectSocket\(\) \{[\s\S]*?^  \}/m)[0];
   const action=kind=>{
     const mark="case '"+kind+"':";
@@ -33,7 +33,7 @@ function connectionFixture(){
   const settings={activeAccountId:'one'},disk={ok:true};
   const jobs=['queued','sending','unknown'].map((status,i)=>({id:'job'+i,status,accountId:'one',qqSenderId:'12345'}));
   const deps={
-    deviceSync:null, cfg:{wsUrl:'ws://fixture'}, settings,state,qzoneSessionManager:null,
+    currentLoginClient:()=>login,localLoginTarget:()=>target,deviceSync:null, cfg:{wsUrl:'ws://fixture'}, settings,state,qzoneSessionManager:null,
     featureState:{outbox:jobs},bindQueuedSenders,manualLoginNotice,recordLoginHold,recordUserLoginHold,loginHold,releaseLoginHold,
     loginControlRequestStatus,jsonResponse:(_res,status)=>status,pendingCalls,repairLocalOneBotBinding(){},saveFeatures(){},saveState:()=>disk.ok,refreshInitiativeTimers(){},log(){},
     setTimeout(fn){timers.push(fn);return{unref(){}};},setInterval(){return 1;},clearTimeout(){},clearInterval(){},
@@ -152,10 +152,12 @@ test('every manual login mutation rejects an operator hold before any request, a
   let revision=0,onRead=()=>{};
   const deps={settings,state,loginHold,stopped:false,loginScopeKey:()=>String(revision),jsonResponse(){},res:{},
     readLoginState:async()=>{effects.push('read');onRead();},requestFreshQr:async()=>effects.push('qr'),
-    localLoginAccount:()=> '12345',performLocalLogin:async()=>effects.push('start'),localNapCat:{},currentLoginClient:()=>({})};
-  const run=Function(...Object.keys(deps),check+';return async body=>{'+body+'};')(...Object.values(deps));
+    localLoginAccount:()=> '12345',performLocalLogin:async({readStatus,isStopped})=>{
+      await readStatus();if(isStopped())throw Error('当前登录已改变');effects.push('start');
+    },isDesktop:true,desktopScanFirst:()=>false,localNapCat:{switchAccount(){}},currentLoginClient:()=>({})};
+  const run=Function(...Object.keys(deps),check+';let loginOperation=null,loginActionRevision=0;return async body=>{let operation;try{'+body+'}finally{loginOperation=null}};')(...Object.values(deps));
   recordUserLoginHold(state,'one');
-  for(const action of ['start','restart','qr-refresh'])await assert.rejects(run(JSON.stringify({action})),/手动标记/);
+  for(const action of ['start','restart','qr-refresh','switch'])await assert.rejects(run(JSON.stringify({action,accountId:'one'})),/手动标记/);
   assert.deepEqual(effects,[]);
   releaseLoginHold(state,'one');onRead=()=>{recordUserLoginHold(state,'one');revision++;};
   await assert.rejects(run('{"action":"start"}'),/已改变/);assert.deepEqual(effects,['read']);
@@ -166,11 +168,136 @@ test('an outstanding old WebUI identity lookup cannot overwrite the active accou
   let profile='one',finish;
   const client={getStatus:async()=>({isLogin:true,coreReady:true,loginPhase:'ready'}),
     getLoginInfo:()=>profile==='one'?new Promise(resolve=>finish=resolve):Promise.resolve({uin:'22222'})};
-  const deps={loginScopeKey:()=>profile,currentLoginClient:()=>client,localLoginAccount:()=>'',socket:null,bridgeQQReady:()=>false};
+  const deps={loginScopeKey:()=>profile,currentLoginClient:()=>client,localLoginAccount:()=>'',localLoginTarget:()=>({qq:'',unbound:false}),socket:null,bridgeQQReady:()=>false};
   const run=Function(...Object.keys(deps),`let loginSnapshotScope='',loginSnapshot=null,loginSnapshotPending=null,loginSnapshotAt=0,qrMemory={},lastSelfId='';`+
     body+`;return {read:readLoginState,id:()=>lastSelfId};`)(...Object.values(deps));
   const old=run.read(true);await new Promise(resolve=>setImmediate(resolve));profile='two';
   assert.equal((await run.read()).qqLoggedIn,true);assert.equal(run.id(),'22222');
   finish({uin:'11111'});await assert.rejects(old,/账号已改变/);
   assert.equal(run.id(),'22222');assert.equal((await run.read()).qqLoggedIn,true);
+});
+
+test('a local connection with the wrong receiver never admits messages or starts the old queue',()=>{
+  const {bridge,sockets,effects}=connectionFixture({qq:'67890',unbound:false});
+  bridge.connectSocket();const client=sockets[0];
+  client.onMessage(JSON.stringify({post_type:'message',self_id:'12345'}));
+  assert.equal(client.qqReceiverMismatch,true);
+  assert.equal(client.qqSenderId,undefined);
+  assert.deepEqual(effects,[]);
+  client.onMessage(JSON.stringify({post_type:'meta_event',self_id:'67890'}));
+  assert.equal(client.qqReceiverMismatch,false);
+  assert.equal(client.qqSenderId,'67890');
+  assert.deepEqual(effects,['recover']);
+});
+
+test('saved local profiles use their own credential or confirmed identity before the legacy QQ',()=>{
+  const body=source.match(/^  function localLoginTarget\(\)\{[^]*?^  \}/m)[0];
+  const cfg={wsUrl:'ws://127.0.0.1:3001',accessToken:'second',napcat:{dir:'fixture',qq:'12345'}};
+  const settings={activeAccountId:'second',accounts:[{id:'first'},{id:'second'}]};
+  const featureState={qqSenders:{}};
+  const localOneBotAccount=({token})=>token==='second'?'67890':'';
+  const target=Function('cfg','settings','featureState','localOneBotAccount','configuredLoginWsUrl','configuredLoginToken',body+';return localLoginTarget')(
+    cfg,settings,featureState,localOneBotAccount,cfg.wsUrl,'first');
+  assert.deepEqual(target(),{qq:'67890',unbound:false,provisional:false});
+  cfg.accessToken='unrecognized';assert.deepEqual(target(),{qq:'',unbound:true,provisional:false});
+  settings.accounts[1].name='77889'; assert.deepEqual(target(),{qq:'77889',unbound:false,provisional:true});
+  featureState.qqSenders.second='67890';assert.deepEqual(target(),{qq:'67890',unbound:false,provisional:false});
+  settings.accounts=[];delete featureState.qqSenders.second;assert.deepEqual(target(),{qq:'12345',unbound:false,provisional:false});
+});
+
+test('online status cannot replace an account mismatch with a ready login or a QR',async()=>{
+  const body=source.match(/^  async function readLoginState\([^]*?^  \}/m)[0];
+  const client={getStatus:async()=>({isLogin:true,qrcodeurl:'test',coreReady:true}),getLoginInfo:async()=>({uin:'12345'})};
+  const run=Function('currentLoginClient','localLoginTarget','request',`let loginSnapshotScope='',loginSnapshot=null,loginSnapshotPending=null,loginSnapshotAt=0,qrMemory={},lastSelfId='';
+    const loginScopeKey=()=>'second',localLoginAccount=()=> '67890',bridgeQQReady=()=>false,socket={ready:true};`+body+';return readLoginState')(
+    ()=>client,()=>({qq:'67890',unbound:false}),()=>assert.fail('socket online has no identity'));
+  const state=await run();assert.equal(state.status,'account_mismatch');
+  assert.notEqual(state.qqLoggedIn,true);
+  const view=currentQQLoginView({state,qr:{available:true},local:true,transportOpen:true});
+  assert.equal(view.loginPhase,'account_mismatch');assert.equal(view.canScan,false);assert.equal(view.qrAvailable,false);
+  await assert.rejects(performLocalLogin({action:'restart',qq:'67890',readStatus:async()=>state,napcat:{stop:()=>assert.fail('other session must stay up')}}),/其他账号|不匹配/);
+});
+
+test('a numeric profile waits for matching live WebUI and transport identities',async()=>{
+  let webQQ='11111';
+  const login={getStatus:async()=>({isLogin:true,isOffline:false}),getLoginInfo:async()=>({uin:webQQ})};
+  const {bridge,sockets,effects}=connectionFixture({qq:'22222',unbound:false,provisional:true},login);
+  bridge.connectSocket();const client=sockets[0];const event=()=>client.onMessage(JSON.stringify({post_type:'meta_event',self_id:'22222'}));
+  event();await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(effects,[]);assert.equal(client.qqReceiverMismatch,true);assert.equal(client.qqSenderId,undefined);
+  webQQ='22222';event();await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(effects,['recover']);assert.equal(client.qqSenderId,'22222');
+});
+test('a late WebUI identity confirmation cannot override a newer receiver on the same socket',async()=>{
+  let complete;
+  const login={getStatus:async()=>({isLogin:true}),getLoginInfo:()=>new Promise(resolve=>complete=resolve)};
+  const {bridge,sockets,effects}=connectionFixture({qq:'22222',unbound:false,provisional:true},login);
+  bridge.connectSocket();const client=sockets[0];
+  const event=id=>client.onMessage(JSON.stringify({post_type:'meta_event',self_id:id}));
+  event('22222');await new Promise(resolve=>setImmediate(resolve));
+  event('11111');complete({uin:'22222'});await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(client.qqReceiverMismatch,true);assert.equal(client.qqSenderId,undefined);assert.deepEqual(effects,[]);
+});
+
+test('phone authorization, QR failure and the wrong account stay distinct on the real login status path',async()=>{
+  const code=source.match(/^  async function readLoginState\([^]*?^  \}/m)[0];
+  let phase='qrcode_scanned',rejected=false,online=false,actual='11111';
+  const client={getStatus:async()=>({isLogin:online,isOffline:false,coreReady:online,loginPhase:phase,
+    qrLoginAccepted:true,qrcodeurl:'https://fixture.test/qq',hasLoginError:rejected}),
+    getLoginInfo:async()=>({uin:actual})};
+  const read=Function('client','hasActiveLoginWindow',`let loginSnapshotScope='',loginSnapshot=null,loginSnapshotPending=null,
+    loginSnapshotAt=0,qrMemory={},lastSelfId='',socket=null;
+    const qrFileInfo=()=>({exists:false}),localLoginAccount=()=> '22222',localLoginTarget=()=>({qq:'22222'}),
+    bridgeQQReady=()=>false,loginScopeKey=()=> 'selected-two',currentLoginClient=()=>client;`+code+';return readLoginState')(client,
+      state=>state.webuiReachable&&(state.hasLiveQr||['qrcode_scanned','initializing'].includes(state.status)));
+  const view=async()=>currentQQLoginView({state:await read(true),qr:{available:true},local:true});
+  assert.equal((await view()).loginPhase,'qrcode_scanned');
+  phase='initializing';assert.equal((await view()).loginPhase,'initializing');
+  rejected=true;
+  const failure=await view();
+  assert.equal(failure.loginPhase,'login_error');
+  assert.equal(failure.canRefreshQr,true);
+  assert.equal(failure.qrAvailable,false);
+  online=true;phase='ready';rejected=false;
+  const mismatch=await view();
+  assert.equal(mismatch.loginPhase,'account_mismatch');
+  assert.equal(mismatch.canRefreshQr,false);
+  actual='22222';assert.equal((await view()).loginPhase,'waiting_bridge');
+  const scan=await read(true,true);
+  assert.equal(scan.status,'ready');
+  assert.equal(scan.account.id,'22222');
+  actual='11111';
+  assert.equal((await read(true,true)).account.id,'11111');
+  assert.equal((await read(true,false)).status,'account_mismatch');
+});
+
+test('one-click bridge commits the QQ returned by login and waits for the same OneBot sender',async()=>{
+  const code=source.match(/^  async function bridgeScannedQQ\([^]*?^  \}/m)[0];
+  const settings={activeAccountId:'old',accounts:[{id:'old',name:'11111',wsUrl:'ws://127.0.0.1:3001',token:'old-token'}]};
+  const effects=[];
+  let expected,prepared=null,hold=false,verified=false,liveSocket=null;
+  const deps={settings,featureState:{},cfg:{wsUrl:'ws://127.0.0.1:3001'},deviceSync:null,loginScopeKey:()=>settings.activeAccountId,
+    assertLoginAction:scope=>assert.equal(scope,settings.activeAccountId),scannedConnectionProfiles:()=>[],scannedAccountHeld:()=>hold,
+    currentLoginClient:()=>({}),verifyScannedListener:()=>false,
+    prepareScannedOneBot:async options=>{expected=options.expectedQQ;return prepared;},
+    randomUUID:()=> 'new',saveSettings:args=>effects.push(['save',args]),activateConnectionProfile:id=>{settings.activeAccountId=id;effects.push(['connect',id]);},
+    profilesReloading:false,deviceProfiles:null,monitorReady:false,bridgeQQReady:()=>verified,log(){}};
+  const fixture=Function(...Object.keys(deps),`let bridgeAttempt,socket;${code};return {run:(qq,scope,value)=>{socket=value;return bridgeScannedQQ(qq,scope);},attempt:()=>bridgeAttempt}`)(...Object.values(deps));
+  await assert.rejects(fixture.run('22222','old'),/发生变化/);
+  assert.deepEqual(effects,[]);
+  hold=true;
+  await assert.rejects(fixture.run('22222','old'),/已暂停/);
+  hold=false;
+  prepared={qq:'22222',wsUrl:'ws://127.0.0.1:3002',token:'new-token'};
+  const result=await fixture.run('22222','old');
+  assert.equal(expected,'22222');
+  assert.equal(result.connected,false);
+  assert.equal(fixture.attempt().qq,'22222');
+  assert.deepEqual(effects.map(([type])=>type),['save','connect']);
+  assert.deepEqual(settings.accounts.map(({id,name,token})=>[id,name,token]),[['old','11111','old-token'],['new','22222','new-token']]);
+  verified=true;
+  liveSocket={qqSenderId:'11111'};
+  assert.equal((await fixture.run('22222','new',liveSocket)).connected,false);
+  liveSocket.qqSenderId='22222';
+  assert.equal((await fixture.run('22222','new',liveSocket)).connected,true);
 });

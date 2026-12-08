@@ -3,10 +3,10 @@ import {join} from 'node:path';
 import {createWebsiteMcp} from './website-mcp.js';
 import {redactInvocation} from './invocation-journal.js';
 
-export function installWebsiteMcpPlugin({ctx,dataDir,writeAtomic,getScope,onRecord=()=>{},scriptFile,nodePath=process.execPath,request,readSession,websiteLogin}) {
+export function installWebsiteMcpPlugin({ctx,bridgeWeb=ctx.get('webServer'),dataDir,writeAtomic,getScope,onRecord=()=>{},scriptFile,nodePath=process.execPath,request,readSession,websiteLogin}) {
   const manifest=join(dataDir,'website-mcp.json');
   const manager=createWebsiteMcp({request,storage:{read(){try{if(statSync(manifest).size>4*1024*1024)throw Error('网站配置文件过大');return JSON.parse(readFileSync(manifest,'utf8'));}catch(e){if(e.code==='ENOENT')return {version:1,sites:[]};throw e;}},write:value=>writeAtomic(manifest,value)},onRecord});
-  const server=ctx.get('webServer');
+  const server=bridgeWeb;
   if(server)ctx.effect(()=>server.register({kind:'exact',path:'/im-bridge/website-mcp',handler(req,res){
     const send=(status,value)=>{if(!res.writableEnded){res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});res.end(JSON.stringify(value));}};
     const host=req.headers.host;

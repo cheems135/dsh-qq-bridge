@@ -90,11 +90,38 @@ function stickerNarration(text){
   const namesImage=/^(?:你(?:发的)?这|这|那[张幅只]|(?:图(?:片)?|画面|表情包)[里中]|它)/u.test(line);
   const gloss=/(?:读懂了|意思(?:就)?是|是不是(?:想表达|在说|替.{1,14}说)|(?:像是|好像|仿佛|就是)在说|(?:替|代替)[^。！？；]{1,12}说(?=[“"「『:：])|就是[“「"]|就是你刚才那句)/u;
   if((namesImage||/^是不是替/u.test(line))&&gloss.test(line))return true;
-  const visual=/(?:头发|蓝毛|白毛|毛色|外套|衣服|裙子?|裤子?|墨镜|帽子|手势|手指|大拇指|拳头|牙齿?|眼睛|眨着?|嘴角|表情|动作|姿势|穿着|戴着|举着|比着|指着|露出|站在|坐在|背景|画面|颜色|长相|脸|嘴|腿|脚|尾巴|耳朵)/u;
-  const reaction=/(?:把我|逗我|逗笑|我也|我倒|反而|想逗|可爱|好笑|像我|我认|我输|我笑|喜欢你|谢谢|行吧|好嘛|哼|笑死|乐了|害我)/u;
-  if((namesImage||/^(?:蓝|白|红|金|黑|长|短|戴|穿|举|比|露|站|坐|背)/u.test(line))&&visual.test(line)&&!reaction.test(line))return true;
-  const describesPose=/^(?:这(?:张|幅|只|个|位)?|(?:图(?:片)?|画面|表情包)[里中](?:的)?)[^我你，,。！？；]{1,14}?(?:吐着?舌头|伸着?舌头|摇着?尾巴|歪着?头|翻(?:了个)?白眼|瞪着|瞪了|眨着?眼|捂着?脸|张着?嘴|叉着?腰)/u;
-  return describesPose.test(line)&&!/(?:逗笑|好笑|可爱|乐了|像我|我也|把我|害我|我倒|我反而|我想|想逗)/u.test(line);
+  // A sentence can quote a visual detail as the setup for a joke. Drop it only
+  // when the whole sentence reads as a caption or a translation of the sticker.
+  if (/(?:这|那)(?:张|个|幅)(?:图|表情包?)?(?:就是|是)?在说.{1,8}[吗嘛][？?]?$/u.test(line)) return true;
+  const clauses = line.replace(/[。！？!?；]+$/u, '').split(/[，,、；]/u).map(part => part.trim());
+  const scene = /^(?:(?:图(?:片)?|画面|表情包)[里中](?:面)?(?:有|是|画着|写着|站着|坐着)|(?:它|这(?:只|个|位)[^，,。！？]{1,8})(?:吐着?舌头|伸着?舌头|摇着?尾巴|歪着?头|翻(?:了个)?白眼|眨着?眼|捂着?脸|张着?嘴|叉着?腰))/u;
+  const pose = /^(?:还|又|正)?(?:穿着|戴着?|举着|比着|指着|站在|坐在|露出|捂着|眨着|吐着)/u;
+  // A caption names the picture and attaches a depicted attribute without
+  // saying anything about the people in the conversation. A clause that reacts,
+  // or that quotes a visual detail as the setup for a joke, keeps its own reading.
+  const captionSubject = /^(?:(?:你|您)(?:发的|发来的|发过来的)?)?(?:它|这(?:张|幅|只|个|位)|那(?:张|幅|只|个)|(?:图(?:片)?|画面|表情包)[里中])/u;
+  const depictedState = /(?:戴着?|穿着|举着|比着|指着|露出|捂着|眨着|吐着|伸着|摇着|歪着|翻着|瞪着|张着|叉着|留着|背着|抱着|顶着)/u;
+  const pictured = /(?:头发|毛色|外套|衣服|裙子?|裤子?|墨镜|帽子|眼镜|口罩|手势|手指|大拇指|拳头|牙齿?|眼睛|嘴角|尾巴|耳朵|脸|嘴|腿|脚|背景|颜色)/u;
+  const reacting = /(?:也太|太[好帅美逗可]|真[好帅美逗]|好[笑玩]|绝了|逗|笑|帅|美|可爱|像|喜欢|乐了|哼)/u;
+  const captionClause = clause => {
+    if (clause.length > 24 || reacting.test(clause)) return false;
+    const subject = clause.match(captionSubject);
+    if (!subject) return false;
+    const rest = clause.slice(subject[0].length);
+    if (/[我你咱]/u.test(rest)) return false;
+    const state = rest.match(depictedState);
+    if (!state) return false;
+    // The pictured attribute has to follow the depicted state, and nothing
+    // substantial may follow it: that tail is what turns a caption into a joke.
+    const after = rest.slice(state.index + state[0].length);
+    const noun = after.match(pictured);
+    return !!noun && after.slice(noun.index + noun[0].length).length <= 2;
+  };
+  // A bare verb can also open an invitation or a punchline. Only use it to
+  // recognize a list of depicted movements. A single clause needs a pictured subject.
+  return clauses.length > 0 && clauses.every(clause =>
+    clause && (captionClause(clause) || (!/[我你咱]/u.test(clause) && (scene.test(clause) || (clauses.length > 1 && pose.test(clause)))))
+  );
 }
 
 function filterStickerSentences(text,omit,breaks){
@@ -120,6 +147,11 @@ function attributesStickerArtToSender(sentence){
   const claim=/(?:你|您)(?:(?:亲手|自己|刚刚?|刚才|之前|亲自|又|还|也)\s*){0,3}(?:画(?=的|得|了|过|完|出来|这|那|它|姿势|动作|表情|图|画|[一两几三]张)|(?:手绘|绘制|创作|制作)(?=的|得|了|这|那|库存|作品|表情)|的(?:手绘库存|手绘作品|原创表情|画作))|出自你手/u.exec(spoken);
   if(!claim)return false;
   const lead=spoken.slice(0,claim.index);
+  // A relative clause can refer to something other than the incoming sticker.
+  // Treat it as authorship only when the sticker or a drawing is the referent.
+  const tail=spoken.slice(claim.index+claim[0].length);
+  if(/^(?:的|过的)/u.test(tail)&&!/^(?:的|过的)(?:[呀啊哦呢吧嘛啦\s。？！?!，,]*$|[这那]?[张幅个]?(?:图|画|表情|贴纸|动图|插画|肖像|角色|人物|姿势|动作))/u.test(tail)
+     &&!/(?:这[张幅个]|那[张幅个]|这图|这画|这表情)[^，。！？]{0,10}(?:是|出自)\s*$/u.test(lead))return false;
   if(/(?:不是|分不清是不是|不确定是不是|不能说是|不能确定是|以为是?|误认为是?|误当成|误认成|错当成|误会成)\s*$/u.test(lead))return false;
   const openQuestion=/(?:是不是|(?:这|那)(?:张|幅|个)?(?:表情包?|动图|图)?\s*是|^是)?(?:你|您)(?:(?:自己|亲手)\s*)?(?:画|手绘|绘制|创作|制作)的(?:(?:吗|么|嘛)[？?]*|[？?]+)\s*$/u;
   return !openQuestion.test(spoken);

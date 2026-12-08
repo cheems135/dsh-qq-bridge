@@ -4,6 +4,8 @@ import {qqTurnMeta} from '../qq-turn-context.js';
 import {scheduleJobDetails} from '../schedule-continuity.js';
 import {QQ_FILE_DESCRIPTION,QQ_FILE_PARAMETERS} from '../qq-file-transfer.js';
 import {qqTaskEvidence} from '../qq-task-evidence.js';
+import {nativeWriteIdentity} from '../qq-native-capabilities.js';
+import {invocationOutcome} from '../invocation-journal.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -29,7 +31,7 @@ function fixture(kind='private'){
   memoryHub:{recall:async(meta,query,options)=>{calls.push(['memory',meta,query,options]);return {text:'真实来源：喜欢画猫',ids:['source-1']};}},
   learningMemory:{recall:(meta,query)=>{calls.push(['learning',meta,query]);return {text:'构图经验',ids:['learning-1'],sources:[{id:'learning-1'}]};}},learningMeta:key=>({key}),
   memeKnowledgeHint:()=> '实际相关梗',memeStudy:{blocked:()=>[],hint:()=>({text:'已学用法',ids:['meme-1']})},companionSettings:()=>({expressionMode:'free'}),
-  expressionLearning:{hintDetailed:()=>({text:'表达经验',ids:['expression-1']})},sensationBlock:()=> 'PRIVATE_FEELING',detailedContextGuide:(_chat,topic)=>'GUIDE:'+topic,
+  expressionLearning:{hintDetailed:()=>({text:'表达经验',ids:['expression-1']})},detailedContextGuide:(_chat,topic)=>'GUIDE:'+topic,
  };
  deps.conversationContextStamp=extract('conversationContextStamp',deps);
  deps.groupTaskContext=extract('groupTaskContext',deps);
@@ -83,11 +85,11 @@ test('assistant can spontaneously read outfit and manuals through native and loc
  assert.equal(register(),true);assert.equal(definitions[0].name,'bridge_context');
  const got=await definitions[0].execute({action:'get',topics:['outfit','image']},{agent:{id:'session'},signal:new AbortController().signal});
  assert.match(got.topics.outfit.outfit,/黑色/);assert.equal(got.topics.image.guide,'GUIDE:image');assert.equal(ownerContext,0);
- const active={controller:new AbortController()};const make=extract('localQqTools',{QQ_FILE_DESCRIPTION,QQ_FILE_PARAMETERS,...h.deps,localTurns:new Map([[h.chat.key,active]]),qqNativeParameters:{},executeNativeQq:()=>{},readConversationContext:h.read});
+ const active={controller:new AbortController()};const make=extract('localQqTools',{nativeWriteIdentity,invocationOutcome,QQ_FILE_DESCRIPTION,QQ_FILE_PARAMETERS,...h.deps,localTurns:new Map([[h.chat.key,active]]),qqNativeParameters:{},executeNativeQq:()=>{},readConversationContext:h.read});
  const local=make(h.chat,active);const other=await local.bridge_context.execute({action:'get',topics:['outfit']});assert.deepEqual(other.topics.outfit,got.topics.outfit);
 });
-test('group and nonowner reads cannot reveal private schedule, device or sensation details',async()=>{
- for(const kind of ['group','private']){const h=fixture(kind);h.chat.isOwner=false;const got=await h.read(h.chat,{action:'get',topics:['scene','schedule','devices','sensation']});assert.doesNotMatch(JSON.stringify(got),/PRIVATE_/);assert.equal(got.topics.devices.available,false);}
+test('group and nonowner reads cannot reveal private schedule or device details',async()=>{
+ for(const kind of ['group','private']){const h=fixture(kind);h.chat.isOwner=false;const got=await h.read(h.chat,{action:'get',topics:['scene','schedule','devices']});assert.doesNotMatch(JSON.stringify(got),/PRIVATE_/);assert.equal(got.topics.devices.available,false);}
  const h=fixture();const got=await h.read(h.chat,{action:'get',topics:['schedule']});assert.match(JSON.stringify(got),/PRIVATE_JOB/);
 });
 test('memory read uses current conversation/speaker, actual source ids and no auxiliary model rewrite',async()=>{
@@ -106,13 +108,13 @@ test('requested local context retains complete values instead of the old per-cat
  const got=localSharedContext([{type:'text',_bridgeContext:'outfit',text}]);assert.equal(got.messages.length,1);assert.equal(got.messages[0].content,text);assert.equal(got.counts.life,1);
 });
 test('image backend continues reading scene/reference regardless of model context calls',()=>{
- const fn=source.slice(source.indexOf('  async function preparePhotoEnvironment('),source.indexOf('  function photoPromptPlan('));assert.match(fn,/await ensureCurrentPhotoScene\(chat\)/);assert.match(fn,/ensurePhotoScene/);assert.match(fn,/ensureReferenceIdentity/);
+ const fn=source.slice(source.indexOf('  async function preparePhotoEnvironment('),source.indexOf('  function photoPromptPlan('));assert.match(fn,/await ensureCurrentPhotoScene\(chat,needsOutfit\)/);assert.match(fn,/ensurePhotoScene/);assert.match(fn,/ensureReferenceIdentity/);
 });
 
-test('actual photo plan uses the retrieved shared outfit, retains scenery and respects explicit image-only outfit changes',()=>{
+test('actual photo plan uses the retrieved shared outfit, retains scenery and respects explicit image-only outfit changes',async()=>{
  let wardrobeReads=0;
  const deps={qqTaskEvidence,effectiveGroups:()=>[],promptPreferences:{snapshot:()=>({values:{}})},...imagePersona,normalizePromptLanguage,imagePromptText:String,activePersona:()=>({id:'p',name:'角色',prompt:''}),settings:{presetPrompts:{},imagegen:{},activeAccountId:'a'},readPresetPrompt:()=>'',auditById:()=>({userWords:'给我一张自拍'}),operationText:String,
-  lifeMemory:{lifeScene:()=>({location:'书房窗边',outfit:'白色衬衫',activity:'看书'})},calendarRole:()=>({meta:{}}),personaVisualDescription:()=>({look:'角色本人',visual:[]}),personaImageInfo:()=>null,featureState:{photoCompositions:[],audits:[],floors:{}},memories:{},imageVisualStyle:()=>[],localCurrentPersonaState:()=>{wardrobeReads++;return {outfit:'黑色外套，银色发夹'};}};
+  lifeMemory:{lifeScene:()=>({location:'书房窗边',outfit:'白色衬衫',activity:'看书'})},calendarRole:()=>({meta:{}}),personaCardText:p=>({text:p.prompt}),personaVisualDescription:()=>({look:'角色本人',visual:[]}),personaImageInfo:()=>null,featureState:{photoCompositions:[],audits:[],floors:{}},memories:{},imageVisualStyle:()=>[],localCurrentPersonaState:()=>{wardrobeReads++;return {outfit:'黑色外套，银色发夹'};}};
  const plan=extract('photoPromptPlan',deps)('角色的自拍',{key:'private:11111111',auditId:'audit'});
  assert.equal(wardrobeReads,1);assert.equal(plan.lifeContext.outfit,'黑色外套，银色发夹');assert.equal(plan.lifeContext.location,'书房窗边');assert.match(plan.prompt,/银色发夹/);assert.match(plan.prompt,/书房窗边/);
  deps.auditById=()=>({userWords:'这张自拍换成红色连衣裙'});
@@ -125,4 +127,36 @@ test('actual photo plan uses the retrieved shared outfit, retains scenery and re
  deps.auditById=()=>({userWords:'发张你的照片，请朋友他拍全身'});
  const external=extract('photoPromptPlan',deps)('角色本人在书桌前自拍',{key:'private:11111111',auditId:'audit'});
  assert.equal(external.camera,'external');assert.equal(external.framing,'full');
+ const share={key:'private:11111111',turnKind:'proactive',auditId:'old',shareToken:{kind:'image'}};
+ deps.auditById=()=>({userWords:'给我一张你的前置自拍'});
+ const planFor=extract('photoPromptPlan',deps);
+ const chosen=planFor('角色本人在书架旁，固定机位他拍全身',share);
+ assert.equal(chosen.humanRequest,'');
+ assert.equal(chosen.camera,'external');assert.equal(chosen.framing,'full');
+ assert.equal(chosen.ownPortrait,true);assert.match(chosen.cameraChinese,/全身/);
+ for(const subject of ['橘猫爪子的特写','山间风景全景','桌上的手工作品牌，细节特写']){
+   const scene=planFor(subject,share);
+   assert.equal(scene.ownPortrait,false);assert.notEqual(scene.camera,'front');
+   assert.equal(scene.framing,subject.includes('特写')?'detail':'scene');
+ }
+ const room={key:'private:11111111'};
+ let scheduleReads=0,referenceReads=0,currentScene=null;
+ deps.settings.imagegen={...deps.settings.imagegen,provider:'runninghub'};
+ deps.lifeMemory.ensurePhotoScene=async()=>{scheduleReads++;return currentScene;};
+ const prepare=extract('preparePhotoEnvironment',{...deps,photoPromptPlan:planFor,preparePublicVisualStyle:async()=>{},
+   ensureReferenceIdentity:async()=>{referenceReads++;},ensureCurrentPhotoScene:extract('ensureCurrentPhotoScene',{...deps,stopped:false})});
+ for(const subject of ['木桌上的陶瓷杯','薄雾山间风景全景']){
+   await prepare(room,subject);
+   assert.equal(planFor(subject,room).lifeContext,null);
+ }
+ assert.equal(scheduleReads,0);
+ await assert.rejects(prepare(room,'角色本人全身照'),/地点或衣着/);
+ await assert.rejects(prepare(room,'看看你眼前的窗外'),/地点尚未/);
+ currentScene={location:'书房'};
+ await prepare(room,'看看你眼前的窗外');
+ await assert.rejects(prepare(room,'角色本人全身照'),/地点或衣着/);
+ assert.equal(referenceReads,0);
+ currentScene={location:'书房',outfit:'蓝衬衫'};
+ await prepare(room,'角色本人全身照');
+ assert.equal(referenceReads,1);
 });

@@ -7,7 +7,7 @@ import {calendarNow,lifeConfig} from './life-memory.js';
 import {digitalActivityKind,DIGITAL_PERSON_RULES} from './digital-life.js';
 import {approvalAnswer} from './operation-policy.js';
 import {paymentQuestionText} from './social-voice.js';
-import {latestTaskWait} from './task-progress.js';
+import {latestTaskWait,unresolvedServiceFailure} from './task-progress.js';
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const text=(v,n=500)=>String(v??'').trim().slice(0,n);
 const ACTIVE=new Set(['queued','running','waiting_user','planned','paused','needs_reconcile','participating']);
@@ -155,6 +155,10 @@ export function reconcileVerifiedLifeOperations(state,operations=[],outbox=[],no
    if(!op||op.accountId!==job.meta?.accountId||op.personaId!==job.meta?.personaId||op.tool!==step.tool||op.target!==step.target||op.effect&&op.effect!==step.effect)continue;
    let status='';
    if(op.status==='not_applied')status='not_applied';
+   // Older controllers sent a space-separated sequence to keyboard.press as
+   // one key. The exact layout rejection precedes the first keydown.
+   else if(op.tool==='bridge_browser'&&op.action==='press'&&op.effect==='gesture'&&op.status==='unknown'&&
+     op.error===step.evidence?.error&&/^keyboard\.press: Unknown key: "Arrow(?:Left|Right|Up|Down)(?: +Arrow(?:Left|Right|Up|Down))+"$/.test(op.error))status='not_applied';
    else if(step.effect==='send'){
     const ids=[...new Set([...(step.evidence?.deliveryIds||[]),...(op.deliveryIds||[]),step.evidence?.deliveryId].filter(Boolean))];
     if(ids.length&&ids.every(deliveryId=>{
@@ -267,10 +271,15 @@ export function createLifeExecution({storage,config,roles,sceneFor,activityFor=s
  function finish(id,meta,{status='completed',note=''}={}){
   const j=job(id,meta);if(!ACTIVE.has(j.status))throw Error('日程任务已结束');
   if(status==='completed'&&j.status==='waiting_user'&&!j.question?.answer)throw Error('还在等待本人决定，不能自行完成这件事');
+  if(status==='completed'){
+   const failure=unresolvedServiceFailure(j);
+   if(failure)throw Error('服务任务 '+failure.taskId+' 已失败，尚无这一产物成功的回执。能继续就保留进度，决定省略该步可用 incomplete 收尾并说明原因。');
+  }
+  if(status==='incomplete'&&!text(note,350))throw Error('请记录实际完成的内容及省略步骤的原因');
   if(status==='completed'&&latestTaskWait(j,now()))throw Error('真实服务任务仍在排队或处理中，先核对原任务结果，不能标记完成');
   if(status==='completed'&&(j.steps||[]).some(s=>!s.idempotent&&['started','unknown'].includes(s.status)))throw Error('存在结果未知的操作，需要先核对');
   if(status==='completed'&&!j.evidence?.some(e=>e.ok&&e.substantive))throw Error('还没有真实作品或具体内容证据，不能把计划当作已完成');
-  j.status=['completed','failed','unsupported','cancelled'].includes(status)?status:'failed';j.note=text(note,350);j.endedAt=now();save();onFinish(j);return {ok:true,status:j.status,evidence:j.evidence||[]};
+  j.status=['completed','incomplete','failed','unsupported','cancelled'].includes(status)?status:'failed';j.note=text(note,350);j.endedAt=now();save();onFinish(j);return {ok:true,status:j.status,evidence:j.evidence||[]};
  }
  async function request(id,meta,{kind,question,details={}}){
   const j=job(id,meta);if(!ACTIVE.has(j.status))throw Error('日程任务已结束');

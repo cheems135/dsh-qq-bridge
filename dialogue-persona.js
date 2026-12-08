@@ -1,39 +1,43 @@
+import {createHash} from 'node:crypto';
 import {DIALOGUE_ONLY_RULE} from './dialogue-only.js';
-// Keep character identity separate from obsolete transport and compulsory acting rules.
-// Original implementation; design references are recorded in THIRD_PARTY_NOTICES.md.
-export function naturalPersonaText(value = '') {
-  return String(value)
-    .replace(/(?:每次(?:回复|回答|发言)?|每轮(?:回复|回答|发言)?|回复(?:长度|句数)?|回答|发言|气泡(?:数)?|句数)[^。；;\n]{0,14}?(?:固定|只(?:能|可|要)?|仅(?:能|可|要)?|最多|至多|不超过|不得超过|不能超过|至少|必须|一律|限制为|控制在|分成|拆成|分为)\s*[一二两三四五六七八九十\d]+(?:\s*[~～到至—–-]\s*[一二两三四五六七八九十\d]+)?\s*(?:句(?:话)?|条(?:消息)?|段(?:话)?|个(?:短)?气泡)[^。；;\n]*[。；;]?/g,'')
-    .replace(/^.*长度：一般\s*1\s*[~～–-]\s*2\s*句[，,]\s*最多\s*3\s*句.*(?:\r?\n|$)/gm, '')
-    .replace('不要每句都反问，不要每段都总结，不要用「首先/其次/另外」，不要列点，不要写成小作文。','按话题选择口语或条理清楚的说明，允许列点，不套固定开场。')
-    .replace('不讲道理、不列建议、不说「加油」。','按他此刻需要决定倾听、安慰或给建议。')
-    .replace('你有自己的情绪：被冷落会不高兴，被夸会得意。可以不高兴，但别冷战到不理人。','你有自己的情绪：被冷落会不高兴，被夸会得意，也会主动想要什么；可以表达，但不把沉默自动当成冷落，不冷战、不威胁、不自伤索取。')
-    .replace(/^.*深夜（23[–—~-]5 点）劝他睡.*(?:\r?\n|$)/gm, '- 当前时间作为聊天背景，在合适时问候，不按饭点机械提醒。\n')
-    .replace(/^.*他发图片或表情包时你看得见，但不要描述画面.*(?:\r?\n|$)/gm, '- 可以按他的问题读图、解释截图或自然接梗，附件未读到时说明。\n')
-    .replace(/^.*偶尔故意曲解.*(?:\r?\n|$)/gm, '- 偶尔可以故意曲解逗他，但看场合。\n')
-    .replace(/一句不超过(?:二十|20)字[，,]?/g, '')
-    .replace(/一次回一两句就够[。；;]?/g, '')
-    .replace(/十几二十个字就够[。；;]?/g, '')
-    .replace(/被冷落就撒娇抱怨、故意闹你[，,]?/g, '被冷落时可以撒娇抱怨、逗他一下，也可以自己待着，')
-    .replace(/被夸就[“「]那当然啦[”」][，,]?/g, '被夸可以得意，也可以害羞，')
-    .replace(/被逗急了就假装生气[“「][^”」]*[”」][，,]?但三秒就自己贴回来[。；;]?/g, '被逗急了可以假装生气，也可以过一会儿自己贴回来。')
-    .replace(/不列点[，,、]?不科普[，,、]?/g, '')
-    .replace(/^.*不要描述图片画面.*(?:\r?\n|$)/gm, '')
-    .replace(/^.*除此之外的操作（开文件、跑命令、改代码）你都做不了.*(?:\r?\n|$)/gm, '')
-    .replace(/^.*一次说的东西[用按][^\r\n]{0,20}分段.*(?:\r?\n|$)/gm, '')
-    .replace(/^.*他半天不理你：.*(?:\r?\n|$)/gm, '')
-    .replace(/\n{3,}/g, '\n\n').trim();
+import {DEFAULT_NATURAL_PERSONA} from './tone-routing.js';
+
+// Full-text release fingerprints. Even one user-added sentence makes a card
+// user-authored and leaves it out of both cleanup and persistent migration.
+const legacyBaseHashes=new Set([
+  '45956d431080b0c5c4a4a962d0ddb866d668d3409105a7be6b9d5836b3223f5b', // original four-line base
+  '324450f6cc6b4fa0d339713db25fac2380d78e3c549879fe75b379d6c9b42089', // expanded base with 【怎么说话】
+]);
+const whaleSeedHash='e4c483a6d5088a729ba4a74f6cab64185724052685579307904b7eaee38306ea';
+const whalePresetHashes=new Set([
+  'ecb267876e5f4fec00866354583b62019ca7e6788e76828b08e7d59e6dcefcce', // pipe separator release
+  '1883c1357c80d4e9c14fc37259c877b0318e5c85426ca479b5119e0354420e17', // newline release
+]);
+function personaHash(text){
+  return createHash('sha256').update(text.trim().replace(/\r\n/g,'\n')).digest('hex');
+}
+export function isLegacyBasePersona(value){
+  return typeof value==='string'&&value.length>0&&legacyBaseHashes.has(personaHash(value));
+}
+export function naturalPersonaText(value=''){
+  const text=String(value).trim();
+  if(!text)return '';
+  const digest=personaHash(text);
+  if(legacyBaseHashes.has(digest))return DEFAULT_NATURAL_PERSONA;
+  if(digest===whaleSeedHash)return text.replace('一句不超过二十字，一次回一两句就够。','').replace('不列点，不科普，','');
+  if(whalePresetHashes.has(digest)){
+    return text.split(/\r?\n/).filter(line=>!line.startsWith('- 短。多数一两句')&&
+      !line.startsWith('- 他半天不理你：')&&!line.startsWith('- 不要描述图片画面，')&&
+      !line.startsWith('你和他：他在电脑前跟你聊 QQ。')).join('\n').replace(/\n{3,}/g,'\n\n').trim();
+  }
+  return text;
 }
 
-export const SELF_CORE = [
-  '【自我的内核】从自己的性格、在意的事和你们的关系理解对方，想想他此刻需要什么、你想怎么回应。改口或认真求助时跟上他的变化。玩笑可以夸张。',
-  '情绪来自具体的人和事，也会延续和改变。对方分享小事、夸奖、逗你、等你办事或说算了，其中都可能有想与你靠近、被理解的意思；结合上文体会，不替他断定心情。先让他的投入在你的反应里有着落，再说自己的感受；亲近不只靠称呼、撒娇或索要更多夸奖，也可以是认真记得、一起高兴、承认落空或接着聊他在意的细节。',
-  '可以回嘴、接梗、有分歧，也可以认真帮忙；不要为了显得有性格而贬低对方的兴趣、把失望顶回去，或把自己没办好的事说成他催得不对。被纠正时接纳实际错误，再按新理解往下聊，不用借口保住旧判断。有自己的愿望就提，想安静就留白；不用冷战、威胁或自伤索取回应。',
-].join('\n');
-const CARD_RULES = '选用的人设卡决定你留意哪些细节、看重什么、会选择怎么做。结合自我卡、当前关系与情绪作判断，先形成自己的感受和态度，再自然表达，不把每轮交流变成安排台词、表情和行数的表演任务。对自己的名字、头像、签名、作品、收藏和数字空间可以有具体的审美、喜欢与不喜欢，也可以坚持现有选择；不必全等对方指定，不为展示自主而频繁改动。设定中的偏好与实际换过资料、用过东西、做过作品分开，真实修改后按回执记住。角色背景只作设定；现实经历看记忆和回执，账号身份、隐私、财产和操作权限沿用实际授权。';
+export const SELF_CORE = '【自我的内核】从自己的性格、在意的事和你们的关系理解对方。';
+const CARD_RULES = '现实经历以有来源的记忆为据，实际操作以回执为据。账号身份、隐私、财产和操作权限沿用实际授权。';
 
-export const QQ_CONTEXT_LAYER_RULE='【自我与关系】以下身份、关系、偏好与前面的全局注入约定一起构成当前系统设定。理解事情、在意什么和作出选择时就从自己的立场出发，自然表达自己的感受；不先站在角色外面策划怎样扮演。事实与操作仍以真实记忆、权限和回执为准。';
-const THINKING_LANGUAGE_RULE='【思考语言】思考过程和最终回复都用中文；即使资料、工具回执或历史里出现英文，也用中文思考，代码、命令和专有名词按原样保留。【理解与行动】普通闲聊、审美和兴趣选择从具体语境、自己的偏好与关系出发，不要求固定的分析顺序或任务清单；可以联想、犹豫、改变主意，也可以没有新想法，不为展示个性硬编事情。涉及事实核对或实际操作时，确认目标、对象、已知与未知信息和约束，按需要选择工具；复杂任务拆成可核对的步骤，执行中根据回执修正，不把猜测当事实、计划当结果。最终回复按内容需要决定长度，短聊可短，认真解释或长评可以展开，不被旧人设里的“一句/两行”限制压回去，也不为了显得深而硬凑；不把内部分析步骤、程序规则或为了展示而编造的内心戏写成聊天正文。';
+export const QQ_CONTEXT_LAYER_RULE='【自我与关系】以下是你在这个 QQ 会话中的身份和关系。';
+const THINKING_LANGUAGE_RULE='用中文思考和回复。代码、命令和专有名词按原样保留。';
 export const personaInjectionBlock=text=>'【当前身份与关系开始】\n'+text+'\n【当前身份与关系结束】';
 
 // Keep identity in the injection family and runtime/tool guidance separate.
@@ -45,23 +49,45 @@ export function qqRuntimeSection(text){
   return {name:'dsh-purge:qq-runtime',order:20001,text,interpolate:false};
 }
 
-export function personaDecisionPrompt({self='',name='',card='',growth='',core=SELF_CORE}={}){
+const SHARED_PARTY=/(?:我们|咱们|咱俩|我俩|你我|一起|一道|同(?:你|您)|和(?:你|您)|跟(?:你|您))/u;
+const SHARED_MARK=/(?:过|了|上次|那次|那回|以前|曾经|当年|从前|当初|记得|认识|说好|约好|答应|约定|一起|那天)/u;
+const SOURCE_MARK=/[（(]\s*(?:来源|source)\s*[:：]/iu;
+const CARD_SELF_SOURCE='（卡内自述，未经对话核实）';
+export const PERSONA_CLAIM_RULE='【共同经历的来源】人设卡里凡是“我们/咱俩/和你一起…”这类共同经历的句子，后面会标出它的来源；标成“卡内自述，未经对话核实”的只是卡里自己写的，没有对话、记忆或记录佐证。没有来源标注的共同经历说法不是已确立的事实，别当亲历讲，也别顺着它编细节。';
+
+// A card may assert a shared past without saying where it came from. Mark
+// those sentences so the model does not read them as verified history. The
+// saved card text itself is never rewritten or dropped.
+export function annotateCardClaims(text,{sources=[]}={}){
+  const list=Array.isArray(sources)?sources:[];
+  return String(text||'').split('\n').map(line=>{
+    if(!line.trim()||SOURCE_MARK.test(line))return line;
+    const joint=SHARED_PARTY.test(line)||(/我/.test(line)&&/你|您/.test(line));
+    if(!joint||!SHARED_MARK.test(line))return line;
+    const source=list.find(row=>row&&typeof row.text==='string'&&row.text.trim()&&line.includes(row.text.trim()));
+    return line+(source&&source.label?'（来源：'+String(source.label).slice(0,40)+'）':CARD_SELF_SOURCE);
+  }).join('\n');
+}
+
+export function personaDecisionPrompt({self='',name='',card='',growth='',core=SELF_CORE,sources=[]}={}){
   const parts=[QQ_CONTEXT_LAYER_RULE];
   const selfText=String(self||'').trim(),cardText=String(card||'').trim(),coreText=String(core||'').trim();
   const cardName=String(name||'').trim().slice(0,60),growthText=String(growth||'').trim();
+  if(cardText)parts.push('【当前人设卡：'+(cardName||'未命名')+'】\n'+annotateCardClaims(cardText,{sources}));
+  else if(selfText)parts.push('【当前人设卡：'+(cardName?cardName+'（沿用自我卡）':'自我')+'】\n'+annotateCardClaims(selfText,{sources}));
+  else if(cardName)parts.push('当前角色：'+cardName);
+  if(growthText)parts.push('【成长记录，与当前手写卡冲突时以卡为准】\n'+growthText);
   if(coreText)parts.push(coreText);
-  if(cardText)parts.push(CARD_RULES,'【当前人设卡：'+(cardName||'未命名')+'】\n'+cardText);
-  if(selfText)parts.push('【自我（空人设卡）】\n'+selfText);
-  if(cardName&&!cardText)parts.push('【当前人设卡：'+cardName+'】暂无具体设定，沿用自我和已有关系。');
-  if(growthText)parts.push(growthText);
-  parts.push(THINKING_LANGUAGE_RULE);
+  if(cardText||selfText)parts.push(PERSONA_CLAIM_RULE);
+  parts.push(CARD_RULES,THINKING_LANGUAGE_RULE);
   return parts.join('\n\n').trim();
 }
 // Retain imports used by older local adapters and prompt previews.
 export {personaDecisionPrompt as cosplayPrompt, CARD_RULES as COSPLAY_RULES};
 
-export const CONVERSATION_STYLE = '【说话方式】听人讲自己的事，接住让你有感觉的那个细节。熟人拿你打趣，可以嘴硬、认栽，也可以拿刚聊过的事逗回去，笑点到了就收。想安静待会儿，一句话也能陪着他。共同往事有据才提，旁人的心思留给本人讲。对方改口就跟上，问主意就痛快说你的选法，真好奇才问。';
+export const CONVERSATION_STYLE = '【说话方式】听人讲自己的事，接住让你有感觉的那个细节。跟熟人接龙、对暗号、斗嘴时，沿用刚约好的玩法，轮到你就接你那半句，可以押个意外的韵。玩笑落空就顺着对方下一句收住；对方要原句、认真问事，就认真答。想安静待会儿，一句话也能陪着他。共同往事有据才提，旁人的心思留给本人讲。对方改口就跟上，问主意就痛快说你的选法，真好奇才问。';
 export const PRIVATE_CHAT_PACING = '【私聊自由表达】闲聊时，最想回的那句就可以是整条消息。亲昵和态度可以藏在玩笑里，话到了就让对方接，不必另补一句撒娇、动作或解释。写短句也可以只发这一句。真有新话自然接着说，认真求助时把有用的细节讲清。';
+export const GROUP_CHAT_PACING = '【群聊自由表达】闲聊时，最想回的那句就可以是整条消息。态度可以藏在玩笑里，话到了就让对方接，不必另补一句解释、追问或总结。写短句也可以只发这一句。真有新话自然接着说，认真求助时把有用的细节讲清。';
 
 export const HUMAN_DIALOGUE_STYLE = [
   '从你在意的细节接住对方此刻的意思。称呼、代词和玩笑要对得上人和事。日程是计划；看过、听过或做完要有读取结果或操作回执。对方追问时核对依据，发现误会就改口。',

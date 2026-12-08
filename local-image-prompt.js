@@ -69,7 +69,7 @@ export async function prepareLocalImagePrompt({args,plan,workflow,reference,root
  const context=conversation.filter(row=>['user','assistant'].includes(row.role)&&!row._localReceipt).slice(-8).map(row=>({role:row.role,text:typeof row.content==='string'?row.content:Array.isArray(row.content)?row.content.filter(p=>p.type==='text').map(p=>p.text||'').join('\n'):''}));
  const prepared=await director.prepare(plan.humanRequest||args.prompt,{chat:{characterName:plan.characterName||'',operationContext:context.length?context:plan.appearanceContext||[],operationReview:operationReview||{}},workflow:template}).catch(error=>{evidence({stage:'validation',status:'failed',error:String(error.message||error)});throw error;});
  signal?.throwIfAborted();
- prepared.prompt=finishImagePrompt(lockLocalPortraitCamera(prepared.prompt,plan,language),lastStyle||directorTemplate?.brief?.styleConstraint||'');
+ prepared.prompt=finishImagePrompt(lockLocalPortraitCamera(prepared.prompt,plan,language),prepared.featureStyle??(lastStyle||directorTemplate?.brief?.styleConstraint||''));
  if(usesReference){const identity=language==='en'?prepared.referenceIdentity||reference.description||plan.look||'':reference.description||prepared.referenceIdentity||plan.look||'';prepared.prompt=referencePromptPrefix(language,identity,false,plan.characterName||'当前角色')+' '+prepared.prompt;}
  return prepared;
 }

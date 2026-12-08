@@ -61,7 +61,116 @@ test('cross-persona recall, actual delivery and feedback remain connected to the
  for(let n=0;n<3;n++){
   const recalled=f.service.recall(f.meta,'蓝杯法');assert.equal(f.service.recordUsage(f.meta,{auditId:'turn-'+n,sources:recalled.sources}),true);
   assert.equal(f.service.recordOutcome(f.meta,{auditId:'turn-'+n,status:'delivered',reply:'用错的具体回复',messageIds:['message-'+n]}),true);
-  assert.equal(f.service.feedback(f.meta,{id:'turn-'+n,rating:-1,note:'这个理解不对'}).changed,1);
+  assert.equal(f.service.feedback(f.meta,{id:'turn-'+n,rating:-1,note:'这个理解不对',target:{kind:'memory',...recalled.sources[0]}}).changed,1);
  }
  assert.equal(f.service.snapshot(f.old).items[0].effects.negative,3);assert.equal(f.service.recall(f.meta,'蓝杯法').text,'');f.service.close();
+});
+
+test('panel feedback rates a reply independently of both libraries and only the explicitly selected material can change',async()=>{
+ const f=fixture(),auditId='panel-audit',reply='先拿蓝杯试一回',m=f.meta;
+ const legacy={id:'legacy',rating:1,at:5,source:'owner',note:'旧评价'};
+ f.put(f.old,[
+   f.item('blue','“蓝杯法”从杯口开始。',{effects:{positive:1,negative:0,events:[legacy]}}),
+   f.item('rim','“蓝杯法”也要观察杯沿。')
+ ]);
+ const unrelated={...m,key:'private:33333'};
+ f.put(unrelated,[f.item('secret','私下的约定',{userTaught:true,source:{type:'dialogue'}})]);
+ const memory=f.service,ex=createExpressionLearning({storage:{read:()=>null,write:()=>{}},allowed:()=>true,ask:()=>assert.fail('no extra model requests')});
+ const recalled=memory.recall(m,'蓝杯法',{auditId});assert.equal(recalled.ids.length,2);
+ const e=ex.hintDetailed(m,'好消息，终于通过了',{compact:true,auditId});assert.equal(e.ids.length,1);
+ for(const service of [memory,ex])service.recordOutcome(m,{auditId,status:'delivered',reply,messageIds:['qq-actual']});
+ const knowledge=memory.snapshot(m).applications[0],expression=ex.snapshot(m).applications[0];
+ assert.equal(knowledge.feedbackOptions.length,2);assert.equal(expression.feedbackOptions.length,1);
+ const source=readFileSync(new URL('../index.js',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+ const start=source.indexOf("        if(action==='feedback'){\n          const audit="),end=source.indexOf('\n      }',start);
+ assert(start>=0&&end>start);
+ const execute=Function('body','action','auditById','key','meta','settings','learningMeta','learningMemory','expressionLearning',source.slice(start,end));
+ const audit={id:auditId,persona:m.personaId,chat:m.key,accountId:m.accountId};
+ const route=(body,record=audit)=>execute({id:auditId,...body},'feedback',()=>record,m.key,m,{activeAccountId:m.accountId},()=>m,memory,ex);
+ assert.throws(()=>route({rating:1},{...audit,chat:unrelated.key}),/当前账号/);
+ assert.throws(()=>route({rating:1,target:{kind:'memory',id:'secret',scope:memory.scopeId(unrelated)}}),/本轮/);
+ assert.throws(()=>route({rating:1,target:{kind:'unrecognized'}}),/具体参考/);
+ assert.throws(()=>route({rating:0}),/请选择/);
+ let okMessages=[],requests=[],refreshes=0,confirmed=true;
+ const panel=feedbackPanelHarness({key:m.key,api:async(method,path,payload)=>{
+   assert.equal(method,'POST');assert.equal(path,'/im-bridge/features/companion');assert.equal(payload.key,m.key);
+   requests.push(payload);return confirmed?route(payload):{};
+ },refresh:async()=>{refreshes++;},toast:msg=>okMessages.push(msg)});
+ const [row]=panel.render([{id:auditId,options:[...knowledge.feedbackOptions,...expression.feedbackOptions]}]);
+ const button=row.plus;
+ await button.onclick();assert.equal(requests.at(-1).target,null);assert.equal(refreshes,1);
+ assert.match(okMessages.at(-1),/这条回复/);assert.equal(memory.snapshot(m).applications[0].replyFeedback.rating,1);
+ assert.equal(ex.snapshot(m).applications[0].materialReviews,undefined);
+ const oldItems=()=>memory.snapshot(f.old).items;
+ assert.deepEqual(oldItems().find(i=>i.id==='blue').effects.events,[legacy]);assert.equal(oldItems().find(i=>i.id==='rim').effects,undefined);
+ row.choose(knowledge.feedbackOptions.find(i=>i.id==='rim'));button.dataset.cpRating='-1';
+ await button.onclick();assert.match(okMessages.at(-1),/所选资料/);
+ assert.equal(oldItems().find(i=>i.id==='rim').effects.negative,1);assert.deepEqual(oldItems().find(i=>i.id==='blue').effects.events,[legacy]);
+ row.choose(expression.feedbackOptions[0]);await button.onclick();assert.equal(ex.snapshot(m).applications[0].materialReviews[0].rating,-1);
+ assert.equal(memory.snapshot(m).applications[0].materialReviews.length,1);
+ // The next inbound message may refer to a newer turn with no recalled material.
+ memory.observe(m,{id:'later-message',userWords:'你刚才说错了，这次指的不是这个意思'});
+ assert.equal(memory.snapshot(m).applications[0].replyFeedback.rating,1);
+ assert.equal(oldItems().find(i=>i.id==='rim').effects.negative,1);
+ confirmed=false;await button.onclick();assert.equal(refreshes,3);assert.match(okMessages.at(-1),/未确认/);
+ memory.close();
+});
+
+
+function feedbackPanelHarness({key='private:1',api,refresh,toast}){
+ const src=readFileSync(new URL('../ui/console-controller.js',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+ const start=src.indexOf('  function bindLearningFeedback(){'),end=src.indexOf('  function bindCompanionPanel(){',start);
+ assert(start>=0&&end>start);
+ let rows=[];
+ const doc={querySelectorAll:selector=>selector==='[data-cp-feedback-target]'?rows.map(r=>r.select):rows.flatMap(r=>[r.plus,r.minus])};
+ const bind=Function('document','api','companionPanelKey','companionScopeSignature','companionPanel','refreshCompanionPanel','toast',src.slice(start,end)+';return bindLearningFeedback;')(doc,api,()=>key,()=>'owner',{},refresh,toast);
+ return {render(spec){
+   for(const r of rows){r.plus.isConnected=false;r.minus.isConnected=false;}
+   rows=spec.map(({id,options})=>{
+     const select={dataset:{cpFeedbackTarget:id},options:[{dataset:{}},...options.map(data=>({dataset:data}))],selectedIndex:0,get selectedOptions(){return this.selectedIndex<0?[]:[this.options[this.selectedIndex]];}};
+     const button=rating=>({isConnected:true,dataset:{cpFeedback:id,cpRating:rating},closest:()=>({querySelector:()=>select})});
+     return {select,plus:button('1'),minus:button('-1'),choose:o=>{select.selectedIndex=select.options.findIndex(v=>v.dataset.id===o.id);select.onchange();}};
+   });
+   bind();return rows;
+ }};
+}
+test('delayed feedback and refresh lock all rows, preserve other drafts across replacement and unlock after a failed save',async()=>{
+ const chosen={kind:'memory',scope:'mine',id:'second'};
+ const spec=[{id:'first',options:[]},{id:'second',options:[chosen]}],calls=[],messages=[];
+ let finishSave,finishRefresh,refreshStarted,rejectSave=false;
+ let refreshing=new Promise(resolve=>{refreshStarted=resolve;});
+ const panel=feedbackPanelHarness({api:async(_m,_p,body)=>{
+   calls.push(body);if(rejectSave)throw Error('offline');
+   return new Promise(resolve=>{finishSave=()=>resolve({ok:true,scope:body.target?'material':'reply'});});
+ },refresh:async(options)=>{assert(options.afterWrite);refreshStarted();return new Promise(resolve=>{finishRefresh=resolve;});},toast:m=>messages.push(m)});
+ let [first,second]=panel.render(spec);second.choose(chosen);
+ const original=first.plus,save=first.plus.onclick();
+ assert.equal(original.textContent,'保存中…');assert(first.select.disabled&&second.select.disabled&&second.minus.disabled);
+ await second.minus.onclick();assert.equal(calls.length,1);
+ finishSave();await refreshing;
+ [first,second]=panel.render(spec);
+ assert(first.plus.disabled&&second.minus.disabled);assert.equal(second.select.selectedOptions[0].dataset.id,chosen.id);
+ await first.plus.onclick();await original.onclick();assert.equal(calls.length,1);
+ finishRefresh(true);await save;assert(!first.plus.disabled&&!second.minus.disabled);
+ rejectSave=true;await second.minus.onclick();assert.equal(calls.length,2);assert.deepEqual(calls[1].target,chosen);
+ assert(!second.minus.disabled);assert.equal(messages.at(-1),'offline');
+ [first,second]=panel.render(spec);assert.equal(second.select.selectedOptions[0].dataset.id,chosen.id);
+ refreshing=new Promise(resolve=>{refreshStarted=resolve;});
+ rejectSave=false;const retry=second.minus.onclick();finishSave();await refreshing;finishRefresh(true);await retry;
+ assert.equal(calls.length,3);assert.deepEqual(calls[2].target,chosen);
+ [first,second]=panel.render([spec[0],{id:'second',options:[]}]);
+ assert.equal(second.select.selectedIndex,-1);await second.plus.onclick();assert.equal(calls.length,3);assert.match(messages.at(-1),/重新选择/);
+});
+
+test('saving during a pending snapshot requests a fresh snapshot after the earlier one',async()=>{
+ const src=readFileSync(new URL('../ui/console-controller.js',import.meta.url),'utf8');
+ const from=src.indexOf('  async function refreshCompanionPanel(options)'),to=src.indexOf('  function companionPanelToolbar()',from);
+ assert(from>=0&&to>from);
+ const panel={},requests=[],renders=[];let secondStarted;
+ const fresh=new Promise(resolve=>{secondStarted=resolve;});
+ const refresh=Function('companionPanel','companionScopeSignature','api','companionPanelKey','tab','renderPane',src.slice(from,to)+';return refreshCompanionPanel;')(panel,()=>'scope',()=>new Promise(resolve=>{requests.push(resolve);if(requests.length===2)secondStarted();}),()=>'chat','study',()=>{renders.push(panel.value.revision);});
+ const pending=refresh(),postWrite=refresh({afterWrite:true});assert.equal(requests.length,1);
+ requests[0]({key:'chat',revision:1});await fresh;assert.deepEqual(renders,[1]);
+ requests[1]({key:'chat',revision:2});await pending;assert(await postWrite);
+ assert.deepEqual(renders,[1,2]);assert.equal(panel.value.revision,2);
 });

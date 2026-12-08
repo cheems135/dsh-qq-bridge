@@ -2,6 +2,7 @@ export function normalizeVoiceEngine(engine){return ['none','minimax','breeze','
 import{recipePayload}from'./voice-recipes.js';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
+import {join} from 'node:path';
 import {guidanceFor,composeDirection,emotionProfile,anchorTags,VOICE_PERFORMANCE_REVISION} from './voice-performance.js';
 import {readFileSync as _readSceneFile} from 'node:fs';
 /** 场景预设：官方 audio-tags 的 34 个事件里挑出常用的组合，标签必须原样使用。 */
@@ -212,7 +213,7 @@ export async function miniMaxSpeech(line,config={},options={},fetchImpl=globalTh
 /** 官方：HTTP 单次 1000 字上限；中文超过 500 字由服务端按 ≤500 字分段、段间补 0.25s。
  *  我们按同一口径切，避免自己切成 900 字后和官方分段规则打架。 */
 import {execFileSync as _execFile} from 'node:child_process';
-import {tmpdir as _tmpdir,platform as _platform} from 'node:os';
+import {tmpdir as _tmpdir,platform as _platform,homedir} from 'node:os';
 import {writeFileSync as _writeTmp,readFileSync as _readTmp,existsSync as _existsTmp,unlinkSync as _unlinkTmp} from 'node:fs';
 /** 场景声学后处理：合成后用 tools/scene-fx.py 改谱包络（鼻音、反共振、闷、辅音帧）。
  *  失败不抛错，退回原始音频，只在返回值里标注 fx 未生效。 */

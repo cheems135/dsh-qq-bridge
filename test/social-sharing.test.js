@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,writeFileSync,mkdirSync,rmSync} from 'node:fs';
+import {mkdtempSync,readFileSync,writeFileSync,mkdirSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
+import {sharingConfig,sharingAllowed,sharingLedger} from '../media-sharing.js';
 import {tmpdir} from 'node:os';
 import {imageBytes,loadSocialImage} from '../social-images.js';
 import {probeColorPng} from '../local-probe-image.js';
@@ -9,6 +10,20 @@ import {initiativePolicy,selectInitiative,noteInitiative,sharingExpression} from
 import {createQzoneService,qzoneJson,qzoneUploadResult} from '../qzone-service.js';
 
 const context={accountId:'account-a',personaId:'persona-a'};
+test('ordinary and unlimited sharing keep the saved media budgets, including zero',()=>{
+ const source=readFileSync(new URL('../index.js',import.meta.url),'utf8');
+ const configSource=source.slice(source.indexOf('  const AUTONOMY_DEFAULTS'),source.indexOf('  function mediaLedger'));
+ const config=Function('settings','nonpaymentOpen','sharingConfig','initiativePolicy',configSource+';return autonomyConfig().shareMedia;');
+ const settings={life:{},autonomy:{shareMedia:{enabled:true,minGapMinutes:17,maxVoicePerDay:6,maxImagesPerDay:0}}};
+ const read=unlimited=>config(settings,()=>unlimited,sharingConfig,initiativePolicy);
+ const ordinary=read(false);
+ assert.deepEqual([ordinary.minGapMinutes,ordinary.maxVoicePerDay,ordinary.maxImagesPerDay],[17,6,0]);
+ assert.equal(sharingAllowed(ordinary,sharingLedger(),{kind:'image'}),false);
+ assert.equal(read(true).limits,false);
+ assert.equal(read(false).maxImagesPerDay,0);
+ settings.autonomy.shareMedia={};
+ assert.deepEqual(read(false),sharingConfig());
+});
 const auth={uin:'12345678',gtk:123,cookie:'uin=o12345678; skey=MOCK; p_skey=MOCK2'};
 function fixture(){
  let saved={entries:[],comments:[]},allowed=true,time=1700000000000,authRevision=0,mode='',service;

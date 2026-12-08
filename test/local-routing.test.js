@@ -8,6 +8,18 @@ import {localRequirements,chooseLocalRoute,localCompletionInput,createModelRoute
 import {estimateTokens} from '../local-context.js';
 import {auditModelCompletion} from '../model-invocation-audit.js';
 const ready=()=>({status:'ready',contextWindow:4096,maxOutputTokens:512,features:Object.fromEntries(['text','json','tools','vision','asr','speech','image','video'].map(key=>[key,{supported:true}]))});
+test('private chat can still speak when only the invited output is unavailable',()=>{
+ const caps=ready(),request=localRequirements('发张照片给我'),chat={optionalChatMedia:true};
+ caps.features.image={supported:false};
+ assert.deepEqual(chooseLocalRoute(caps,request,chat).unavailableMedia,['image']);
+ assert.equal(chooseLocalRoute(caps,request,{...chat,apiComplement:true}).target,'api');
+ assert.equal(chooseLocalRoute(caps,request).target,'unavailable');
+ caps.features.vision={supported:false};
+ assert.equal(chooseLocalRoute(caps,{...request,vision:true},chat).target,'unavailable');
+ assert.equal(chooseLocalRoute(caps,{...request,externalTools:true},{...chat,hostTools:false}).target,'unavailable');
+ caps.features.tools={supported:false};
+ assert.equal(chooseLocalRoute(caps,request,chat).target,'local');
+});
 test('local mode rejects unsupported capabilities and capacity without choosing an API',()=>{
  for(const field of ['text','json','tools','vision','asr','speech','image','video','native','special']){const c=ready();c.features[field]={supported:false,reason:'未接入'};assert.equal(chooseLocalRoute(c,{[field]:true}).target,'unavailable');}
  assert.equal(chooseLocalRoute(ready(),{text:true}).target,'local');

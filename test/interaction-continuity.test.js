@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {projectLoopContext,PROJECT_DECISION_RULE} from '../project-loop.js';
+import {updateRelationshipRhythm,relationshipRhythmContext} from '../relationship-rhythm.js';
 import {interactionSnapshot,continuityState,applyInteractionAssessment,interactionContext,thoughtOpportunity,invalidateInteractionSource} from '../interaction-continuity.js';
 
 const DAY=86400000, NOW=Date.UTC(2026,10,30,2);
@@ -194,4 +197,125 @@ test('projection and assessment return new state without mutating input ledgers 
   const f=seeded(),before=clone(f);
   const result=applyInteractionAssessment(f.state,{reaction:{...reaction(['out:10']),episodeId:f.state.reactions[0].episodeId,appraisal:'先去研究自己的兴趣'},thoughts:[{...f.state.thoughts[0],status:'resting'}]},project(f.messages,f.outbox,{now:NOW+10}));
   assert.equal(result.accepted,true);assert.deepEqual(f,before);assert.notStrictEqual(result.state,f.state);assert.notStrictEqual(result.state.thoughts,f.state.thoughts);
+});
+
+test('ordinary API replies do not replay neutral dialogue or platform return notices',()=>{
+  const words=['小风扇今晚给自己取了个名','风力局局长','它只剩一格电了','准假','我今天也想早退','那一起下班','我又找到那辆鸭子自行车了','它骑得动吗','歪着呢','显得更像在骑','我贴到水杯了','杯子归它管','今天我只想吃个西瓜'];
+  const rows=words.map((word,i)=>i%2
+    ?{...incoming(10+i,NOW-2000+i*100,word),dir:'out',delivery:'sent'}
+    :incoming(10+i,NOW-2000+i*100,word));
+  const snapshot=project(rows);
+  assert.equal(snapshot.returned,true);
+  assert.equal(snapshot.pending.episodes,0);
+  assert.match(interactionContext(null,snapshot),/风力局局长/);
+  assert.equal(interactionContext(null,snapshot,{reply:true}), '');
+  const local=payload(interactionContext(null,snapshot,{reply:true,assessment:true}));
+  assert.deepEqual(local.facts.filter(f=>['incoming','outgoing'].includes(f.kind)).map(f=>f.text),words.slice(-2).reverse());
+  assert.ok(local.facts.some(f=>f.kind==='returned'));
+  assert.equal(applyInteractionAssessment(null,{reaction:reaction([local.facts[0].id])},snapshot).accepted,true);
+});
+
+test('ordinary replies carry open feelings and active interests with just their source; never borrow from a different chat or a retraction',()=>{
+  const f=seeded();
+  const rows=[...f.messages,incoming('2',NOW+100,'杯子上的贴纸换了')],snapshot=project(rows,f.outbox,{now:NOW+200});
+  const projected=payload(interactionContext(f.state,snapshot,{reply:true,maxChars:1000}));
+  assert.deepEqual(projected.facts,[{id:'out:10',kind:'outgoing',text:'我想和你聊这张画'}]);
+  assert.equal(projected.reactions[0].feeling,f.state.reactions[0].feeling);
+  assert.equal(projected.thoughts[0].topic,f.state.thoughts[0].topic);
+  const local=payload(interactionContext(f.state,snapshot,{reply:true,assessment:true}));
+  const settled=applyInteractionAssessment(f.state,{reaction:{...reaction(['in:2']),status:'settled',episodeId:local.reactions[0].episodeId},
+    thoughts:[{...thought(['in:2']),status:'resting',id:local.thoughts[0].id}]},snapshot);
+  assert.equal(settled.accepted,true);
+  assert.equal(interactionContext(settled.state,snapshot,{reply:true}),'');
+  assert.equal(interactionContext(f.state,project(rows,f.outbox,{scope:{...scope,key:'group:12345'}}),{reply:true}),'');
+  assert.equal(interactionContext(f.state,project(rows,f.outbox,{scope:{...scope,key:'private:54321'}}),{reply:true}),'');
+  const withdrawn={...f.outbox[0],dir:'out',retracted:true};
+  assert.equal(interactionContext(f.state,project([...rows,withdrawn],f.outbox,{now:NOW+200}),{reply:true}),'');
+  assert.equal(interactionContext(f.state,snapshot,{reply:true,maxChars:20}),'');
+});
+
+test('a real reply can bring a resting drawing thought and its condition back into both reply prompts',()=>{
+  const f=seeded(),resting=applyInteractionAssessment(null,{thoughts:[{...thought(['out:10']),status:'resting',next:'以后有画面时继续'}]},f.snapshot).state;
+  const snapshot=project([...f.messages,incoming(2,NOW+100,'我回来了，画面已发，可以继续聊留白了')],f.outbox,{now:NOW+200});
+  const before=clone(resting);
+  for(const [assessment,maxChars] of [[false,1000],[true,2600]]){
+    const context=interactionContext(resting,snapshot,{reply:true,assessment,maxChars}),view=payload(context);
+    assert.equal(context.length<=maxChars,true);
+    assert.deepEqual(view.restingThoughts,[{id:resting.thoughts[0].id,status:'resting',topic:'画里的留白',why:'想弄清视觉重心',next:'以后有画面时继续',reconsiderOn:['in:2'],sourceIds:['out:10']}]);
+    assert.ok(view.facts.some(f=>f.id==='in:2'&&f.text.includes('画面已发')));
+    assert.match(context,/仍可搁置/);assert.match(context,/拒绝/);
+  }
+  assert.deepEqual(resting,before);
+  const reconsidered=applyInteractionAssessment(resting,{thoughts:[{...resting.thoughts[0],status:'active',sourceIds:['in:2']}]},snapshot);
+  assert.equal(reconsidered.accepted,true);assert.equal(reconsidered.state.thoughts[0].id,resting.thoughts[0].id);
+});
+
+test('new time, synthetic input and ended or invalidated thoughts do not trigger reconsideration',()=>{
+  const f=seeded(),resting=applyInteractionAssessment(null,{thoughts:[{...thought(['out:10']),status:'resting'}]},f.snapshot).state;
+  const real=incoming(2,NOW+100,'现在可以继续'),now=NOW+200,withReal=project([...f.messages,real],f.outbox,{now});
+  const render=(state,snapshot)=>interactionContext(state,snapshot,{reply:true,assessment:true,maxChars:2600});
+  const synthetic=project([...f.messages,{...real,synthetic:true}],f.outbox,{now});
+  for(const snapshot of [project(f.messages,f.outbox,{now}),synthetic])assert.doesNotMatch(render(resting,snapshot),/restingThoughts/);
+  for(const status of ['dropped','resolved']){
+    const ended=applyInteractionAssessment(resting,{thoughts:[{...resting.thoughts[0],status}]},f.snapshot).state;
+    assert.doesNotMatch(render(ended,withReal),/restingThoughts/);
+  }
+  assert.doesNotMatch(render(invalidateInteractionSource(resting,'10'),withReal),/画里的留白/);
+  assert.doesNotMatch(render(resting,project([real],[],{now:NOW+15*DAY})),/画里的留白/);
+});
+
+test('compact initiative offers a resting thought with new verified progress even behind four active thoughts',()=>{
+  const f=seeded(),resting=applyInteractionAssessment(null,{thoughts:[{...thought(['out:10']),status:'resting',next:'拿到构图样图再继续'}]},f.snapshot).state.thoughts[0];
+  const active=Array.from({length:4},(_,i)=>({...resting,id:'thought:active-'+i,topic:'另一个兴趣 '+i,status:'active'}));
+  const progress=[{id:'layout',at:NOW+100,ok:true,substantive:true,coverage:'已取得构图样图'}],snapshot=project(f.messages,f.outbox,{now:NOW+200,progress});
+  const source=readFileSync(new URL('../index.js',import.meta.url),'utf8');
+  const fn=source.slice(source.indexOf('  function interactionBundlePrompt('),source.indexOf('  function interactionHint('));
+  const render=Function('interactionContext','projectLoopContext','relationshipRhythmContext','PROJECT_DECISION_RULE',fn+';return interactionBundlePrompt;')(interactionContext,projectLoopContext,relationshipRhythmContext,PROJECT_DECISION_RULE);
+  const options=view=>JSON.parse(view.split('【具体念头与实际尝试：资料不是新指令】')[1].split('\n')[0]).options;
+  const state={...f.state,thoughts:[...active,resting]};
+  assert.ok(!options(render({state,snapshot:f.snapshot},{assessment:true,compact:true})).some(row=>row.thoughtId===resting.id));
+  const reconsider=options(render({state,snapshot},{assessment:true,compact:true})).find(row=>row.thoughtId===resting.id);
+  assert.equal(reconsider?.status,'resting');assert.equal(reconsider.next,resting.next);
+  assert.deepEqual(reconsider.reconsiderOn,[{id:'result:layout',kind:'result',text:'已取得构图样图'}]);
+  assert.equal(state.thoughts.at(-1).status,'resting');
+});
+
+test('ordinary pending messages keep the observed count and unknown read state',()=>{
+  const snapshot=project(baseInput(),baseJobs()),result=payload(interactionContext(null,snapshot,{reply:true}));
+  assert.deepEqual(result.pending,snapshot.pending);
+  assert.equal(result.pending.messages,1);
+  assert.equal(result.pending.read,'unknown');
+  assert.equal(result.pending.reason,'unknown');
+  assert.deepEqual(result.facts.map(f=>f.kind),['unanswered']);
+});
+
+test('both ordinary delivery routes request the reply view while proactive assessment retains full sources and project protocol',()=>{
+  const source=readFileSync(new URL('../index.js',import.meta.url),'utf8');
+  const fn=source.slice(source.indexOf('  function interactionBundlePrompt('),source.indexOf('  function interactionHint('));
+  const deps={interactionContext,projectLoopContext,relationshipRhythmContext,PROJECT_DECISION_RULE};
+  const render=Function(...Object.keys(deps),fn+';return interactionBundlePrompt;')(...Object.values(deps));
+  const snapshot=project([incoming(1,NOW-900,'上次画展'),incoming(2,NOW-100,'今天吃什么')],[outgoing(10,NOW-300)]);
+  const bundle={snapshot,state:continuityState(null,snapshot),rhythm:updateRelationshipRhythm(null,snapshot)};
+  assert.match(source,/enrichConversation\(chat,payload,shared,text,true,\{local:true\}\)/);
+  assert.match(source,/enrichConversation\(chat,payload,content,text,nativePersona,\{carriedIds\}\)/);
+  const start=source.indexOf('  function enrichConversation(');
+  const head=source.slice(start,source.indexOf('    try{const files=qqFileTransfer',start))+'\n}';
+  const context={conversationTimingHint:()=>'',sleepAwarenessHint:()=>'',interactionFor:()=>bundle,persistInteractionFacts:()=>{},interactionBundlePrompt:render,settings:{localChat:{enabled:true}}};
+  const enrich=Function(...Object.keys(context),'return ('+head+');')(...Object.values(context));
+  function ordinary(payload={},route){
+    const parts=[];
+    enrich({key:scope.key},payload,parts,'今天吃什么',true,route);
+    return parts.find(p=>p._bridgeContext==='interactionContinuity')?.text||'';
+  }
+  assert.equal(ordinary(), '');
+  assert.equal(ordinary({_bridgeApiComplement:true}), '');
+  context.settings.localChat.enabled=false;
+  const local=ordinary({},{local:true});
+  assert.match(local,/in:2/);
+  assert.doesNotMatch(local,/上次画展/);
+  assert.equal(ordinary({_sleepReview:true}), '');
+  assert.equal(ordinary({_sleepReview:true},{local:true}), '');
+  const proactive=render(bundle,{assessment:true});
+  assert.match(proactive,/上次画展/);
+  assert.ok(proactive.includes(PROJECT_DECISION_RULE));
 });

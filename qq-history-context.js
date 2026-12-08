@@ -1,15 +1,35 @@
 // Offline catch-up appends older QQ events to the same ledger as live delivery.
 // Keep the stored rows intact; order and scope them when reading dialogue history.
-export function dialogueHistoryRows(rows, {key, accountId='', personaId='', floor=0, now=Date.now(), excludeIds=[]}={}) {
+import {isProgressDelivery} from './delivery-outbox.js';
+export function dialogueHistoryRows(rows, {key, accountId='', personaId='', sharedPersona=false, floor=0, now=Date.now(), excludeIds=[]}={}) {
   if (!key || !Array.isArray(rows)) return [];
   const excluded = new Set(excludeIds.filter(id => id != null && id !== '').map(String));
-  const selected = rows.filter(row => {
-    if (row.chat !== key || (row.accountId || '') !== accountId || (row.personaId || '') !== personaId) return false;
-    if (!(row.time > floor && row.time <= now) || row.retracted || row.deliveryRole === 'progress') return false;
-    if (!['in','out'].includes(row.dir) || (row.delivery && row.delivery !== 'sent')) return false;
-    return !excluded.size || (!excluded.has(String(row.messageId)) && !row.sourceMessageIds?.some(id => excluded.has(String(id))));
-  });
-  return selected.sort((a,b) => a.time - b.time);
+  const selected = [];
+  const readOtherAccounts = sharedPersona && !!personaId && /^(private|group):\d{5,20}$/.test(key);
+  for (let row of rows) {
+    if (row.chat !== key || (row.personaId || '') !== personaId) continue;
+    const otherAccount = (row.accountId || '') !== accountId;
+    if (otherAccount && (!readOtherAccounts || typeof row.accountId !== 'string' || row.dir === 'out' && row.delivery !== 'sent')) continue;
+    if (!(row.time > floor)) continue;
+    if (row.dir === 'out' && row.delivery === 'sent') {
+      const time = outgoingDeliveryTime(row);
+      if (time !== row.time) row = {...row, time};
+    }
+    if (!(row.time > floor && row.time <= now) || row.retracted || isProgressDelivery(row)) continue;
+    if (!['in','out'].includes(row.dir) || (row.delivery && row.delivery !== 'sent')) continue;
+    if (!otherAccount && (excluded.has(String(row.messageId)) || row.sourceMessageIds?.some(id => excluded.has(String(id))))) continue;
+    selected.push(row);
+  }
+  return selected.sort((a,b) => a.time - b.time || (a.batchOrder || 0) - (b.batchOrder || 0));
+}
+
+export function outgoingDeliveryTime(row) {
+  const verified = row.verification;
+  for (const value of [verified?.acceptedAt, row.shareContext?.deliveredAt, (!verified?.state || verified.state === 'observed') && verified?.checkedAt, row.time]) {
+    const time = Number(value);
+    if (Number.isSafeInteger(time) && time > 0) return time;
+  }
+  return 0;
 }
 
 // The display copy can include other people's forwarded words and a shared

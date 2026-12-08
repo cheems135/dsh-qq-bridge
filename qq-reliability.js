@@ -5,8 +5,15 @@ import {cleanGeneratedReplyDividers,requestsLiteralText,trimConversationHintEcho
 // Only internal delivery syntax is removed. Ordinary links, numbers and short
 // acknowledgements remain intact; private diagnostics never become chat prose.
 export function cleanOutgoingText(value='',{chatStyle=false,generatedRequest,formatRequest=generatedRequest}={}) {
-  if(/"nodeInfoList"\s*:|"generation_job_id"\s*:/.test(String(value)))return '';
   const body=normalizeReplyNewlines(value);
+  if(/"generation_job_id"\s*:/.test(body))return '';
+  const example=/"nodeInfoList"\s*:/.test(body);
+  if(example){
+    const prose=body.replace(/"nodeInfoList"\s*:\s*\[\s*\]/g,'').trim();
+    // Preserve an empty public field in an explanation. Never forward a raw
+    // request, populated nodes, credentials, or surrounding diagnostic fields.
+    if(!prose||/[{}=\r\n]|"[^"\n]+"\s*:|https?:\/\/|(?:Bearer|api[_-]?key|authorization|token|cookie|password|secret|curl)|(?:sk|rk)-[A-Za-z0-9_-]+|[A-Za-z0-9_/-]{24,}|[A-Za-z]:[\\/]/i.test(prose))return '';
+  }
   let text=(formatRequest===undefined?body:trimConversationHintEcho(body,formatRequest)).replace(/(?:\[|【)(?:语音|声音)(?:[:：\]】]|$)[\s\S]*/g,'')
     .replace(/\[(?:图|图片|照片)[:：][^\]]*\]/g,'')
     .replace(/\[(?:发送|群发|定时|设置|查|收藏表情)[:：][^\]]*\]/g,'')
@@ -19,7 +26,7 @@ export function cleanOutgoingText(value='',{chatStyle=false,generatedRequest,for
     if(style.removeEmoji)text=text.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}]/gu,'');
   }
   if(generatedRequest!==undefined)text=cleanGeneratedReplyDividers(text,{request:generatedRequest});
-  text=text.split('\n').filter(line=>!/^\s*(?:\{?\s*"(?:nodeInfoList|fieldName|fieldValue|apiKey|authorization|generation_job_id)"\s*:|(?:file:\/\/\/)?[A-Z]:[\\/].*(?:photos[\\/](?:gen|requests)|voice[\\/]|speech[\\/]))/i.test(line)).join('\n');
+  text=text.split('\n').filter(line=>example||!/^\s*(?:\{?\s*"(?:nodeInfoList|fieldName|fieldValue|apiKey|authorization|generation_job_id)"\s*:|(?:file:\/\/\/)?[A-Z]:[\\/].*(?:photos[\\/](?:gen|requests)|voice[\\/]|speech[\\/]))/i.test(line)).join('\n');
   if(literal)return text.trim();
   return (chatStyle?formatQqChatText(text,style):text).replace(/\n{3,}/g,'\n\n').trim();
 }

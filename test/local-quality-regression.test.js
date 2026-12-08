@@ -47,6 +47,20 @@ test('notice model wording is reused only for its own turn; repeated fallbacks r
  const protocol=compactLocalProtocol(strictActionProtocol({image:{execute:()=>{}}})+'\n需要waitText\n最近的等待提示（本轮不要复用）：["先等我一下。"]');assert.match(protocol,/先等我一下/);
 });
 
+test('the waiting fallback states the real task facts and never repeats one sentence in a conversation',()=>{
+ const first=fallbackWaitNotice('image');
+ assert.match(first,/这张图还在生成/);
+ assert.match(first,/确实送过去/);
+ assert.match(first,/成品能不能出来/);
+ assert.doesNotMatch(first,/能确认的是：|还没确认的是：/);
+ assert.doesNotMatch(first,/等我一下|再给我一点时间|还没好|还在准备/);
+ const second=fallbackWaitNotice('image','natural',[first]);
+ assert.notEqual(first,second);
+ const third=fallbackWaitNotice('image','natural',[first,second]);
+ assert.notEqual(third,first);
+ assert.notEqual(third,second);
+ assert.equal(fallbackWaitNotice('image','natural',[first,second,third]),'');
+});
 test('native media wait metadata cannot reject the valid prompt or become an executor argument',async()=>{
  let wait='',args,calls=0;
  const agent=createLocalAgent({model:async()=>{calls++;return {tool_calls:[{function:{name:'image',arguments:JSON.stringify({prompt:'窗边吃饭的人物自拍',waitText:'这张饭桌照还得准备一下。'})}}]};},onWaitText:t=>wait=t,terminalMedia:['image'],tools:{image:{execute:async value=>{args=value;return {kind:'image',file:'actual.png'};}}}});

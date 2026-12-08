@@ -126,6 +126,7 @@ export function createNapCatLoginClient({ napcatDir, workDir = napcatDir, readFi
     }
   };
   return Object.freeze({
+    webuiPort() { const url=new URL(load().base);return Number(url.port||(url.protocol==='https:'?443:80)); },
     async getStatus() {
       const data = await call('CheckLoginStatus');
       if (!data || typeof data.isLogin !== 'boolean') throw error('WEBUI_STATUS', 'NapCat 返回了无效登录状态。');

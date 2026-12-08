@@ -50,9 +50,14 @@ export function recipientDenial(chat,settings={}) {
 export function wrongOwnerAddress(text,key,settings={}) {
   const id=/^private:(\d{5,20})$/.exec(String(key||''))?.[1];
   if(!id||ids(settings.owners).includes(id))return false;
-  const words=String(text||'').replace(/\[(?:语音|voice)[:：][^\]]*\]/gi,'');
-  // Only direct forms of address are checked; discussing one's father is allowed.
-  return /(?:^|[\n。！？!?])\s*(?:老爸|爸爸|爹地|爸比)(?=[，,。！!？?\s]|你|您|我|要|吃|在|睡|晚|早|该|今天|这|那|先|别|怎么|乖)/u.test(words);
+  // A quotation can include sentence breaks and direct speech to someone else.
+  const words=String(text||'').replace(/```[\s\S]*?(?:```|$)|`[^`\n]+`|“[^”]*”|「[^」]*」|『[^』]*』|"[^"\n]*"/gu,'\uFFFC');
+  // sendTextNow sends any text before a voice marker separately from its spoken line.
+  const direct=words.replace(/\[语音(?:[:：][^\]\n]{1,20})?\]/gu,'\n')
+    .replace(/\[(?:语音|voice)[:：][^\]]*\]/gi,'');
+  // A vocative may run straight into a personal pronoun, a negative imperative
+  // or a greeting. An ordinary predicate can instead describe somebody's father.
+  return /(?:^|[\n。！？!?])\s*(?:老爸|爸爸|爹地|爸比)[ \t]*(?=$|[\n，,。！!？?～~…]|[你您我]|别(?!扭)|(?:早安|晚安|早上好|晚上好)(?=$|[\s，,。！!？?～~…呀啊啦哦]))/u.test(direct);
 }
 export function whitelistCommandAllowed(chat,userWords,operation,target,settings={}) {
   if(chat?.kind!=='private'||!ids(settings.owners).includes(String(chat.chatId))||chat.turnKind==='proactive')return false;

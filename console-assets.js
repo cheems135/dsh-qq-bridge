@@ -30,5 +30,6 @@ export const CONSOLE_ASSETS = Object.freeze([
   { name: 'console-help.css', source: './ui/console-help.css' },
   { name: 'console-onboarding.css', source: './ui/console-onboarding.css' },
   { name: 'console-issues.css', source: './ui/console-issues.css' },
+  { name: 'console-polish.css', source: './ui/console-polish.css' },
   { name: 'settings-contract.js', source: './settings-contract.js' },
 ].map(Object.freeze));

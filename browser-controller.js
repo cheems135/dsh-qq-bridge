@@ -96,7 +96,16 @@ export function createBrowserController({getDataDir,getCacheDir,authorize=()=>tr
   },{nonce}));return value;
  }
  async function act(args={},context={}){
-  check(context);const session=await acquire(context),page=session.page,action=String(args.action||'snapshot');
+  check(context);
+  const action=String(args.action||'snapshot'),key=String(args.key||'');
+  let keys;
+  if(action==='press'){
+   if(!/^[\w+ -]{1,60}$/.test(key))throw Object.assign(Error('无效的浏览器按键'),{code:'BROWSER_PRESS_INPUT_INVALID'});
+   keys=key.trim().split(/ +/);
+   if(keys.length===1)keys=[key];
+   else if(!keys.every(k=>/^Arrow(?:Left|Right|Up|Down)$/.test(k)))throw Object.assign(Error('连续方向键可用空格分隔；其他按键和组合快捷键请分别调用 press。'),{code:'BROWSER_PRESS_INPUT_INVALID'});
+  }
+  const session=await acquire(context),page=session.page;
   const target=()=>{const ref=String(args.ref||'');if(!/^[a-f\d-]{8}-\d{1,8}$/.test(ref))throw Error('请使用最近一次页面快照中的ref');return page.locator('[data-qqbridge-ref="'+ref+'"]').first();};
   try{
    let label='',password=false,contentText;
@@ -114,11 +123,11 @@ export function createBrowserController({getDataDir,getCacheDir,authorize=()=>tr
    else if(action==='click'){const node=target();if(await node.count()!==1)throw Error('页面已改变，请重新snapshot后再点击');await node.click({timeout:12000});}
    else if(action==='fill'){const node=target();await node.fill(String(args.text||'').slice(0,8000),{timeout:12000});if(args.submit===true)await node.press('Enter');}
    else if(action==='press'){
-    const key=String(args.key||'');if(!/^[\w+ -]{1,60}$/.test(key))throw Error('无效的浏览器按键');
     const refresh=/^(?:(?:Control|Ctrl|Meta|ControlOrMeta)\+(?:Shift\+)?r|(?:Control|Ctrl|Shift)\+F5|F5)$/i.test(key);
     const explicit=context.meta?.kind==='user'&&/刷新|重新加载|reload|refresh/i.test(String(context.meta.userWords||''));
     if(refresh&&!explicit){const media=await page.evaluate(()=>!!document.querySelector('video'));const previous=session.navigation.get(page);if(media&&previous&&now()-previous.at<60000)return {ok:true,skipped:true,reason:'保留当前视频播放进度，刚加载过的页面不重复刷新；可继续观察、播放或滚动。',...await snapshot(page)};}
-    if(args.ref)await target().press(key);else await page.keyboard.press(key);
+    const keyboard=args.ref?target():page.keyboard;
+    for(const stroke of keys){check(context);await keyboard.press(stroke);}
     if(refresh)session.navigation.set(page,{requested:page.url(),landed:page.url(),at:now()});
    }
    else if(action==='play'||action==='pause'){const node=args.ref?target():page.locator('video,audio').first();if(await node.count()!==1)throw Error('当前页没有可操作的音视频播放器');await node.evaluate(async(e,a)=>{if(!['VIDEO','AUDIO'].includes(e.tagName))throw Error('目标不是实际音视频播放器');if(a==='play')await e.play();else e.pause();},action);}

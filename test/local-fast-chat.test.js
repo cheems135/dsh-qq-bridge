@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fastDialoguePlan,createDialogueStream,removeStreamedPrefix} from '../local-fast-chat.js';
-import {localIssueReply} from '../local-issue-reply.js';
+import {localIssueReply,issueFacts} from '../local-issue-reply.js';
 import {createWaitNotice,cleanWaitNotice,personaWaitStyle} from '../local-wait-notice.js';
 
 test('only ordinary conversation is accelerated; tool followups, creative and detailed requests retain full path',()=>{
@@ -52,7 +52,13 @@ test('slow-media notice is delayed, uses model persona wording once and is cance
  assert.equal(personaWaitStyle('性格傲娇'),'playful');assert.equal(personaWaitStyle('严谨正式'),'formal');
 });
 
-test('friendly error copy retains the cause category without exposing raw stack, paths or retry promises',()=>{
- for(const [error,pattern]of [[Object.assign(Error('connect'),{code:'ECONNREFUSED'}),/启动/],[Error('ComfyUI out of memory'),/显存/],[Error('context length exceeded'),/没装下.*不让你重发/],[Error('503 busy queue'),/任务/],[Error('LOCAL_DEADLINE 超时'),/等得有点久/]])assert.match(localIssueReply(error),pattern);
+test('friendly error copy states the cause category and what is still unverified, without raw stack, paths or retry promises',()=>{
+ for(const [error,pattern]of [[Object.assign(Error('connect'),{code:'ECONNREFUSED'}),/连不上/],[Error('ComfyUI out of memory'),/显存/],[Error('context length exceeded'),/没装下/],[Error('503 busy queue'),/任务/],[Error('LOCAL_DEADLINE 超时'),/超时/]]){
+  const text=localIssueReply(error);
+  assert.match(text,pattern);
+  assert.match(text,/没做成/);
+  const facts=issueFacts(error);assert.ok(text.includes(facts.confirmed)&&text.includes(facts.pending),text);assert.doesNotMatch(text,/能确认的是：|还没确认的是：/);
+  assert.doesNotMatch(text,/已完成|已经发出|[（(]/);
+ }
  assert.doesNotMatch(localIssueReply(Error('TypeError C:/private/settings.json sk-secret')),/TypeError|private|sk-secret/);
 });

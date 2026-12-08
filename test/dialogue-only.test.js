@@ -49,3 +49,27 @@ test('the local final-reply path uses the same default as API delivery',()=>{
  assert.equal(stripUnrequestedActions('好啦\n（嘟着嘴）'),'好啦');
  assert.equal(stripUnrequestedActions('声音（单位：分贝）'),'声音（单位：分贝）');
  });
+
+test('spoken asides survive bare parentheses, emphasis and line breaks on both chat paths',()=>{
+ const drafts=[
+   '我没笑（好吧我承认，我笑了）。',
+   '这把（笑了算我输）',
+   '（看着这句你想到了什么？）',
+   '（她望着“树洞”这个词）',
+   '（看着表示同意）',
+   '（笑完我还是押摇滚）',
+   '你先猜（我偷偷押一票咸的）。',
+   '我不改票。\n（你刚才笑了，我可看见了）',
+   '（好吧我承认，我笑了）这下满意了？',
+   '我押咸的（点头，我就站这边）。',
+   '这题我会（偷偷告诉你，锅早就糊了）。',
+ ];
+ for(const format of [stripUnrequestedActions,cleanLocalReply]){
+   for(const draft of drafts)assert.equal(format(draft),draft);
+   assert.equal(format('（笑完）那首是爵士还是摇滚呀，我猜是摇滚，不然不会炸得这么尴尬'),'那首是爵士还是摇滚呀，我猜是摇滚，不然不会炸得这么尴尬');
+   assert.equal(format('（她笑了笑）该你猜了。'),'该你猜了。');
+   assert.equal(format('我没笑。*好吧我承认，我笑了*'),'我没笑。*好吧我承认，我笑了*');
+ }
+ assert.equal(cleanLocalReply('（她望着窗外）到你猜了。'),'到你猜了。');
+ assert.equal(cleanLocalReply('（坐在窗边）到你猜了。'),'到你猜了。');
+});

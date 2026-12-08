@@ -35,6 +35,9 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
   function applyPreviewControls(){if(deviceUiPreview()){document.querySelectorAll('#pane input,#pane textarea,#pane select,#pane button').forEach(function(el){if(el.matches('[data-go],[data-close-persona],[data-persona-tool]')||/^(?:profile|device)/.test(el.id)||['diaryPrev','diaryNext','cpGraphMotion','cpGraphReset'].includes(el.id))return;el.disabled=true;el.title='当前为另一设备的界面预览，请在实际运行设备打开插件后修改设置或执行任务。';});}}
   var deviceProfileData=null,deviceUiSwitchBusy=false,deviceProfileSaving=false;
   var login = null;
+  var renderedConnectionSignature = '';
+  var connectionLoginBusy = false;
+  var switchingAccount = false;
   var monitor = null;
   var models = null;
   var storage = null;
@@ -135,7 +138,8 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
           models = value; break;
         case 'presets':
           if (!Array.isArray(value.presets)) throw Error('缺少人设列表');
-          presets = value.presets; break;
+          presets = value.presets.map(p=>p.override?.trim()?{...p,prompt:p.override}:p);
+          break;
         case 'storage':
           if (!value.sizes && !value.cacheDir) throw Error('缺少存储信息');
           storage = value; break;
@@ -242,7 +246,7 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
   var NAV_GROUPS = window.QQBridgeDeviceUI?.groups('desktop');
   var PAGE_HEADS = {
     prompts:['提示词管理','中文调整常规表达与画面偏好，查看模板中英对照。','提示词 模板 中文 英文 预览 恢复 历史'],
-    directives:['长期指令','写下需要长期遵守的要求或任务，每轮生效；与当前要求冲突时会先问你。','长期 指令 任务 常驻 规则 冲突'],
+    directives:['长期指令','查看对话规则、定时任务和待确认的触发。','长期 指令 任务 常驻 规则 冲突'],
     guild:['QQ 频道','查看已加入的频道、子频道和话题。','频道 子频道 帖子 QQ 社交'],
     qzone:['QQ 空间','查看图文动态回执，读取并回复实际评论。','空间 动态 配图 评论 回复'],
     services:['功能配置与连接','分别配置聊天、图片、语音、视频和唱歌，管理本地网关与 API 协作。','API 本地 自由 连接 自动识别 模型 类型 混合 串联 搭配'],
@@ -618,6 +622,7 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
     var pageBody=renderers[tab]()+(audioSettings?'<div data-rh-audio="'+audioSettings+'"></div>':'');
     html += '<div class="page-content page-' + tab + '">' + capabilityPageMarkup(tab,pageBody) + '</div>';
     $('pane').innerHTML = html;
+    if(tab==='connection')renderedConnectionSignature=connectionViewSignature();
     const nextAudio=document.querySelector('[data-rh-audio]');
     if(nextAudio&&previousAudio?.dataset.rhScope===audioScope)nextAudio.replaceWith(previousAudio);
     if(spendView&&$('homeSpend'))$('homeSpend').replaceWith(spendView);
@@ -1013,6 +1018,8 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
     out+='<label class="field">用途（选填，帮助模型选择）<input id="localImportDescription" value="'+esc(s.description||'')+'" placeholder="例如：水彩插画、角色自拍、图生视频"></label>';
     (a.errors||[]).forEach(function(x){out+='<p role="alert">'+esc(x)+'</p>';});
     (a.warnings||[]).forEach(function(x){out+='<p class="muted">'+esc(x)+'</p>';});
+    var previewLoras=s.loras||[];
+    if(previewLoras.length)out+='<div class="card" style="padding:12px;margin:8px 0"><b>识别到 '+previewLoras.length+' 个 LoRA 节点</b><p class="muted">勾选需要做成开关的 LoRA；不勾选就保持工作流原样。加速或功能 LoRA 不要关；关闭人物 LoRA 后，它的触发词也不会再追加。</p>'+localLoraRows('import',previewLoras)+'</div>';
     var pairs=[['prompt',s.kind==='chat'?'用户输入':'提示词'],['negativePrompt','反向提示词'],['seed','随机种子'],['image','输入图片']];
     if(s.kind==='chat')pairs=pairs.concat([['images','多模态图片列表'],['imageEnabled','本轮图片开关（布尔，可选）'],['system','人设 / 系统提示词'],['history','对话历史'],['requestId','请求编号'],['temperature','生成温度'],['maxTokens','回复长度']]);
     pairs.forEach(function(pair){var key=pair[0];if(key!=='prompt'&&!(a.candidates[key]||[]).length)return;
@@ -1038,7 +1045,7 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
     localImportState={busy:true};renderPane();
     localPost(Object.assign({action:'inspect-workflow'},payload)).then(function(result){
       var a=result.analysis,outputs=a.outputs.filter(function(x){return x.kind===a.kind;});if(!outputs.length)outputs=localImportOutputs(a,a.kind);
-      localImportState={token:result.token,analysis:a,name:a.name,kind:a.kind,inputs:a.inputs,output:outputs.length===1?outputs[0]:null,description:'',activateChat:payload.kind==='chat'};
+      localImportState={token:result.token,analysis:a,name:a.name,kind:a.kind,inputs:a.inputs,output:outputs.length===1?outputs[0]:null,description:'',activateChat:payload.kind==='chat',loras:(a.loras||[]).map(function(row){return Object.assign({},row,{switch:row.switch===true,enabled:row.enabled!==false,triggerWords:row.triggerWords||''});})};
       renderPane();
     }).catch(function(error){localImportState={error:error.message};renderPane();});
   }
@@ -1159,6 +1166,27 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
   function localMapValue(item, key, part) {
     return esc((((item || {}).inputs || {})[key] || {})[part] || '');
   }
+  var localLoraViews={};
+  function localLoraRows(scope,rows){
+    return (rows||[]).map(function(row,i){
+      // Saved rows carry no switchable flag; only real strength fields can be switched.
+      var on=row.switch===true,switchable=Object.keys(row.strengths||{}).length>0;
+      var strengths=Object.keys(row.strengths||{}).map(function(key){return key+'='+row.strengths[key];}).join('，');
+      // A LoRA without trigger words always applies; nothing in the prompt has to ask for it.
+      var auto=!(on&&row.enabled===false)&&!String(row.triggerWords||'').trim();
+      return '<div class="card" data-lora-row data-lora-scope="'+esc(scope)+'" data-lora-index="'+i+'" style="padding:10px;margin:8px 0;min-width:0">'+
+        '<label class="check-field"><input type="checkbox" data-lora-switch'+(on?' checked':'')+(switchable?'':' disabled')+'> 做成开关：'+esc(row.name||row.label||('节点 '+row.node))+'</label>'+
+        '<div class="form-two"><label class="field">当前状态<select data-lora-enabled'+(on?'':' disabled')+'><option value="true"'+(row.enabled!==false?' selected':'')+'>开启</option><option value="false"'+(row.enabled===false?' selected':'')+'>关闭</option></select></label>'+
+        '<label class="field">触发词（每行一条，随开关生效）<textarea data-lora-triggers rows="1" maxlength="4000">'+esc(row.triggerWords||'')+'</textarea></label></div>'+
+        '<small class="muted" style="overflow-wrap:anywhere">节点 '+esc(row.node)+' · '+esc(row.classType||'')+' · 强度 '+(strengths?esc(strengths):'无')+(switchable?'':' · 没有强度字段，不能开关')+'</small>'+
+        (auto?'<p class="muted" style="margin:6px 0 0">自动生效：这个 LoRA 没有触发词，会无条件叠加，桥接无法预告它会往画面里加什么。要让它可控，请填上触发词并做成开关。</p>':'')+'</div>';
+    }).join('');
+  }
+  function localLoraRowOf(el){
+    var host=el.closest('[data-lora-row]');if(!host)return null;
+    var scope=host.dataset.loraScope,rows=scope==='import'?((localImportState&&localImportState.loras)||[]):((localLoraViews[scope]||{}).rows||[]);
+    return rows[Number(host.dataset.loraIndex)]||null;
+  }
   function localWorkflowMarkup() {
     var defaults = localDefaultsDraft || {};
     var draft = localWorkflowDraft || [];
@@ -1171,6 +1199,13 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
       out += '<div class="card" data-local-workflow="' + index + '" style="margin:12px 0;background:var(--bg)"><label class="field">名称<input data-wf="name" value="' + esc(item.name || '') + '" maxlength="100"></label>' +
         '<p class="muted">'+({image:'图片工作流',video:'视频工作流',chat:'聊天模型工作流'})[item.kind]+' · '+(item.autoDetection?'已自动识别节点':'可点“重新识别”自动填写')+'</p>';
       if (item.kind === 'image' || item.kind === 'video') out += '<label class="field">LoRA 触发词／固定追加词（可选，每行一条）<textarea data-wf="triggerWords" maxlength="4000" rows="2" placeholder="只填这个工作流确实需要的触发词">'+esc(item.triggerWords||'')+'</textarea></label><p class="muted">随这条工作流保存，生成时补进提示词；模型与 LoRA 文件仍由工作流自身加载。不会据此自动切换工作流，也不需要固定服装或日程。</p>';
+      if (item.kind === 'image' || item.kind === 'video') {
+        var loraView=localLoraViews[item.id]||{rows:item.loras||[]};
+        out += '<div class="card" style="padding:12px;margin:8px 0;background:var(--bg)"><b>LoRA 节点开关</b>' +
+          '<p class="muted">导入时自动识别 LoRA 节点；也可以点“读取 LoRA 节点”重新识别。勾选“做成开关”后可随时关闭这个 LoRA（强度置 0），关闭后它的触发词也不再追加。加速或功能 LoRA 不要关。</p>' +
+          (loraView.rows.length?localLoraRows(item.id,loraView.rows):'<p class="muted">还没有读取到 LoRA 节点。</p>') +
+          '<div class="btnrow"><button data-local-lora-read="'+index+'">读取 LoRA 节点</button><button class="primary" data-local-lora-save="'+index+'">保存 LoRA 开关</button></div></div>';
+      }
       out += '<div class="btnrow"><button data-local-workflow-inspect="'+index+'">重新识别</button>'+(item.kind==='chat'?'<button data-local-use-chat="'+esc(item.id)+'">用于本地聊天</button>':'')+'</div>'+ 
         '<details><summary>高级：节点映射、文件和等待时间</summary><label class="field">内部 ID<input data-wf="id" value="'+esc(item.id||'')+'"></label>'+
         '<div class="form-two"><label class="field">类型<select data-wf="kind"><option value="image"' + (item.kind === 'image' ? ' selected' : '') + '>图片</option><option value="video"' + (item.kind === 'video' ? ' selected' : '') + '>视频</option><option value="chat"'+(item.kind==='chat'?' selected':'')+'>聊天模型</option></select></label><label class="field">已导入的文件<input data-wf="file" value="' + esc(item.file || '') + '" placeholder="assets/comfyui/...json"></label></div>' +
@@ -1210,6 +1245,7 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
         inputs: Object.fromEntries(['prompt','negativePrompt','seed','image','system','history','requestId','images','imageEnabled','temperature','maxTokens'].map(function(key){return [key,row.querySelector('[data-map="'+key+'.node"]')?mapped(key):(previous.inputs?.[key]||{node:'',field:''})];})),
         autoDetection: previous.autoDetection,
         parameterOverrides: previous.parameterOverrides || [],
+        loras: previous.loras || [],
         output:{kind:value('kind')==='chat'?'text':value('kind'),node:value('outputNode'),field:value('outputField')},
         timeoutMs: Number(value('timeoutMs') || previous.timeoutMs || 600000),
       };
@@ -1610,116 +1646,142 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
   }
 
   function viewConnection() {
-    var st=data.status, l=login||{}, guard=st.loginGuard||{}, settings=data.settings;
-    var id=settings.activeAccountId||'', accounts=settings.accounts||[];
-    if(l.selectedAccountId!==undefined&&l.selectedAccountId!==id)l={};
-    var active=accounts.find(function(a){return a.id===id;});
-    var logged=l.qqLoggedIn===true, connected=typeof l.connected==='boolean'?l.connected:st.connected===true;
-    var identity=logged?l.identity:null, name=identity?.nickname||active?.name||'默认配置';
-    var held=guard.userHold===true, attention=!!st.accountNeedsAttention||held, standby=!!l.requiresDeviceSwitch;
-    var pauseLabel=attention?'我已处理，恢复连接':standby?'在本机启用桥接':st.accountPaused?'恢复连接':'停用连接';
-    var checking=l.loginPhase==='verifying_receiver',starting=l.loginPhase==='starting',unconfirmed=l.loginPhase==='startup_unconfirmed',fileError=l.loginPhase==='qq_files_reported_damaged';
-    var qqInstall=l.qqInstallation, qqEvidence=l.qqConnectionEvidence;
-    var qrVisible=!held&&!logged&&!checking&&!starting&&!unconfirmed&&l.canScan!==false&&l.loginMode!=='onebot';
-    var confirming=!logged&&['qrcode_scanned','initializing'].includes(l.loginPhase);
-    var canTrySaved=attention&&!held&&!logged&&!confirming&&guard.manualReason==='QQ 要求重新登录';
-    var hasQr=qrVisible&&(l.qrAvailable??(l.qrUpdatedAt>0&&Number.isFinite(l.qrAgeSeconds)&&l.qrAgeSeconds>=0&&l.qrAgeSeconds<=120));
-    var primary=attention||standby&&logged||st.accountPaused&&!st.manuallyLoggedOut?'btnPause':st.manuallyLoggedOut&&logged?'btnStart':
-      l.loginPhase==='core_not_ready'?'btnRestartNapCat':
-      (confirming||checking||starting)?'':!logged?(hasQr?'focusQr':'btnStart'):!connected?'btnReconnect':'openMonitor';
-    var labels={btnPause:pauseLabel,btnStart:st.manuallyLoggedOut&&logged?'启用桥接':fileError?'重新检测本机连接':'登录 QQ',btnReconnect:'重连桥接',btnTest:'发测试消息',btnRestartNapCat:'重启登录服务'};
-    if(canTrySaved){primary='btnStart';labels.btnStart='尝试已有账号登录';}
-    var title,description,tone='idle';
-    if(attention){title=held?(guard.manualReason||'当前账号已手动暂停'):logged?'QQ 会话已登录，桥接等待恢复':'桥接用 QQ 会话需要恢复';description=held?'请先在 QQ 中处理账号提示。完成后可在这里恢复本机桥接。':logged?'已确认本机 QQ 会话登录成功，点击恢复消息连接即可，无需重复扫码。':canTrySaved?'本机会话收到重新登录通知，可先尝试已有登录记录。好友列表显示在线，不能单独确认本机消息接口可用。':'请在桥接使用的 QQ 会话中完成登录或验证，再恢复消息连接。';tone='warn';}
-    else if(standby&&logged){title='本机桥接待机';description='QQ 已登录。要在这台设备上收发消息，请启用本机桥接。';}
-    else if(st.manuallyLoggedOut){title=logged?'QQ 已登录，桥接已停用':'本机 QQ 已登出';description=logged?'启用桥接后即可收发消息。':'登录当前配置对应的机器人账号。';}
-    else if(st.accountPaused){title='桥接已暂停';description='恢复后，桥接会重新连接当前账号的 NapCat 服务。';}
-    else if(checking){title='消息接口已打开，正在确认 QQ 账号';description='收到当前账号的登录回执或 QQ 事件后会自动连接。';}
-    else if(fileError){title='桥接启动的 QQ 报告“文件已损坏”';description='已识别本机 QQ 版本。自动重启已停止，消息接口尚未连接。';tone='warn';}
-    else if(l.loginPhase==='qq_process_ended'){title='桥接启动的 QQ 进程已退出';description='消息接口仍未连接。请查看本机启动日志或 QQ 窗口提示。';tone='warn';}
-    else if(starting){title='正在启动电脑 QQ 桥接';description='等待本机 QQ 服务响应，暂时无需重复启动。';}
-    else if(unconfirmed){title='电脑 QQ 启动尚未确认';description='启动已超过一分钟，管理服务和消息接口仍未响应。请查看电脑上 QQ 窗口的提示。';tone='warn';}
-    else if(logged&&connected){title='QQ 与桥接均已连接';description='QQ 空间和腾讯频道复用这次 QQ 登录；频道首次会自动同步，不用再扫频道二维码。';tone='ok';}
-    else if(logged){title='QQ 已登录，等待桥接';description='重连 NapCat 后即可使用本机桥接。';}
-    else if(l.loginPhase==='account_mismatch'){title='当前机器人账号尚未登录';description=l.error||'请切换到当前配置对应的 QQ 账号。';tone='warn';}
-    else if(l.loginPhase==='core_not_ready'){title='QQ 登录服务尚未就绪';description=l.error||'可以重启当前账号的登录服务。';tone='warn';}
-    else if(l.loginPhase==='qrcode_scanned'){title='等待手机 QQ 确认';description='二维码已扫描，请在手机 QQ 完成确认。';}
-    else if(l.loginPhase==='initializing'){title='本机登录服务正在初始化';description='连接状态更新后会显示在这里。';}
-    else if(l.qqLoggedIn===false){title='等待 QQ 登录';description='可尝试本机已有的登录记录，或使用手机 QQ 扫码；一次 QQ 登录会同时带回空间和频道。';}
-    else{title=connected?'桥接已连接，QQ 状态待确认':'等待连接';description='从本机启动登录服务，或扫描已有的 QQ 登录二维码。';}
-
-    function button(key){
-      if(!key)return '';
-      if(key==='openMonitor')return '<button class="primary" data-go="monitor">查看消息记录</button>';
-      if(key==='focusQr')return '<button class="primary" id="connectionFocusQr">查看登录二维码</button>';
-      var guardAccount=['btnPause','btnStart','btnRestartNapCat'].includes(key)?' data-guard-account="'+esc(id)+'"':'';
-      var disabled=attention&&(key==='btnReconnect'||key==='btnTest')?' disabled':'';
-      return '<button id="'+key+'"'+disabled+guardAccount+(key===primary?' class="primary"':'')+'>'+labels[key]+'</button>';
+    if(switchingAccount)return '<div class="card" role="status">正在切换机器人账号…</div>';
+    var st=data.status, settings=data.settings, id=settings.activeAccountId||'', accounts=settings.accounts||[];
+    var l=login||{}, guard=st.loginGuard||{}, scanFirst=l.loginMode==='scan-first';
+    var waiting=!login||(l.selectedAccountId!==undefined&&l.selectedAccountId!==id);
+    if(waiting)l={};
+    var phase=l.loginPhase, logged=l.qqLoggedIn===true, standby=!!l.requiresDeviceSwitch;
+    var connected=(typeof l.connected==='boolean'?l.connected:st.connected===true)&&!standby;
+    var held=scanFirst?l.accountHeld===true:guard.userHold===true, attention=(!scanFirst&&!!st.accountNeedsAttention)||held;
+    var deviceStandby=scanFirst&&standby&&logged&&!held;
+    var local=l.loginMode!=='onebot', mismatch=phase==='account_mismatch', switching=phase==='switching_account';
+    var busy=['starting','initializing','qrcode_scanned','verifying_receiver','reconnecting'].includes(phase);
+    var qr=!waiting&&!held&&!mismatch&&!switching&&!busy&&!logged&&local&&l.canScan===true&&
+      (l.qrAvailable===true||l.qrUpdatedAt>0&&['waiting_qrcode','generating_qrcode'].includes(phase));
+    var target=/^\d{5,12}$/.test(l.qq||'')?l.qq:'';
+    var accountHelp=scanFirst?'用你想接入的 QQ 账号扫码，并在手机上确认。':target?'请先在手机 QQ 切到 '+target+' 再扫码。':'请用机器人账号的手机 QQ 扫码。';
+    var showWindowInCard=l.canManageQQWindow&&!l.qqWindowShown&&!held&&
+      (scanFirst?phase==='login_error':['qrcode_scanned','initializing','login_error','startup_unconfirmed','qq_files_reported_damaged'].includes(phase));
+    var title, description='', action='', label='', tone='idle';
+    if(waiting){title='正在读取连接';}
+    else if(switching){title='正在切换本机 QQ';}
+    else if(held){title='账号已暂停';description=(scanFirst?l.error:guard.manualReason)||'请先在 QQ 中处理账号提示。';if(!scanFirst||guard.userHold){action='btnPause';label='我已处理，恢复连接';}tone='warn';}
+    else if(scanFirst){
+      if(deviceStandby){title='本机待机';description='QQ 已登录。请在设备与同步页启用本机，之后回到这里接通桥接。';}
+      else if(connected){title='已连接';tone='ok';}
+      else if(l.bridgePending){title='正在接通消息';description='QQ 已登录，正在确认消息连接。';}
+      else if(logged){
+        title='QQ 已登录';description=l.bridgeError||l.error||'接通后，插件就能使用这个账号收发消息。';
+        if(l.bridgeError)tone='warn';
+        if(l.canBridge===true){action='btnBridge';label='接通桥接';}
+      }else if(phase==='qrcode_scanned'){
+        title='请在手机 QQ 确认';description='打开手机 QQ 里的登录提示并确认。';
+      }else if(phase==='initializing'){
+        title='QQ 正在完成登录';description='登录成功后会自动显示账号。';
+      }else if(qr){title='用手机 QQ 扫码登录';description=accountHelp;}
+      else if(busy||phase==='generating_qrcode'){
+        title=phase==='generating_qrcode'?'正在生成二维码':'正在启动 QQ 登录';
+      }else if(phase==='login_error'){
+        title='QQ 登录失败';description=l.error||'请查看 QQ 提示。';tone='warn';
+        if(l.canRefreshQr){action='btnQrRefresh';label='重新扫码';}
+        else if(l.canStartScan){action='btnScan';label='重新开始登录';}
+      }else{
+        title='登录 QQ';description=l.error||'登录后可将当前 QQ 接入桥接。';
+        if(l.canStartScan){action='btnScan';label='扫码登录';}
+      }
     }
-    function stateRow(label,value,kind,more){
-      return '<div class="connection-state"><dt>'+label+'</dt><dd><span class="connection-dot" data-tone="'+kind+'" aria-hidden="true"></span>'+esc(value)+'</dd>'+(more||'')+'</div>';
+    else if(mismatch){
+      title='本机 QQ 登录的是另一个账号';tone='warn';
+      if(l.switchFrom){
+        action='btnSwitchLocal';label='登录所选 QQ';
+        description='刚才登录的是 '+l.switchFrom+'。'+accountHelp;
+      }else description='请选择已登录的机器人账号，或在桥接专用 QQ 中登录所选账号。';
+    }else if(phase==='login_error'){
+      title='QQ 登录失败';description=l.error||accountHelp;tone='warn';
+      if(l.canRefreshQr){action='btnQrRefresh';label='重新扫码';}
+    }else if(phase==='qrcode_scanned'||phase==='initializing'){
+      title=phase==='initializing'?'QQ 正在初始化':'请在手机 QQ 确认';
+      if(l.canRefreshQr){action='btnQrRefresh';label='重新扫码';}
+    }else if(busy){title=phase==='verifying_receiver'?'正在核对登录账号':'正在连接 QQ';}
+    else if(qr){title='用手机 QQ 扫码登录';description=accountHelp;}
+    else if((attention||st.accountPaused||standby)&&logged&&!st.manuallyLoggedOut){
+      title=standby?'本机待机':'QQ 已登录，桥接已暂停';
+      action='btnPause';label=attention?'我已处理，恢复连接':standby?'在本机启用桥接':'恢复连接';
+    }else if(connected){title='已连接';tone='ok';}
+    else if(!local){title='消息连接未接通';action='btnReconnect';label='重连';}
+    else if(phase==='core_not_ready'||phase==='startup_unconfirmed'||phase==='qq_files_reported_damaged'||phase==='qq_process_ended'){
+      title=l.error||'本机 QQ 暂未就绪';tone='warn';action='btnRestartNapCat';label='重启登录服务';
+    }else if(phase==='receiver_mismatch'){
+      title='消息接口的 QQ 不匹配';description=l.error||'';action='btnReconnect';label='重连';tone='warn';
+    }else if(logged&&!st.manuallyLoggedOut){title='QQ 已登录，等待桥接';description=st.localConnectionNote||'';action='btnReconnect';label='重连';}
+    else {title='等待 QQ 登录';action='btnStart';label=st.manuallyLoggedOut&&logged?'启用桥接':'登录 QQ';}
+
+    function button(key,text,primary,disabled){
+      if(!key)return '';
+      return '<button id="'+key+'"'+(primary?' class="primary"':'')+(disabled?' disabled':'')+
+        ' data-guard-account="'+esc(id)+'"'+(key==='btnSwitchLocal'?' data-switch-from="'+esc(l.switchFrom)+'"':'')+
+        (['btnScan','btnSwitchScan','btnBridge','btnStart','btnQrRefresh','btnSwitchLocal','btnRestartNapCat','btnQQWindow'].includes(key)?' data-login-command':'')+
+        (key==='btnBridge'||key==='btnSwitchScan'?' data-expected-qq="'+esc(l.identity?.id||'')+'"':'')+'>'+esc(text)+'</button>';
     }
     function endpoint(url){
-      try{var address=new URL(String(url));return address.protocol+'//'+address.host+(address.pathname==='/'?'':address.pathname);}
+      try{var address=new URL(url);return address.protocol+'//'+address.host+(address.pathname==='/'?'':address.pathname);}
       catch{return '地址待核对';}
     }
-    var out='<div class="connection-workbench"><section class="connection-summary" aria-labelledby="connectionHeadline" data-tone="'+tone+'">'+
-      '<div class="connection-identity"><span class="connection-initial" aria-hidden="true">'+esc(Array.from(name)[0]||'Q')+'</span><div><span class="connection-caption">'+(identity?'当前 QQ 账号':'当前账号配置')+'</span><strong>'+esc(name)+'</strong></div></div>'+
-      '<div class="connection-intro"><div><h2 id="connectionHeadline">'+esc(title)+'</h2><p>'+esc(description)+'</p></div><div class="connection-primary">'+button(primary)+'</div></div>'+
-      '<div id="loginHint" class="connection-feedback" role="status"></div></section>';
-    if(held&&guard.holdSavePending)out+='<section class="connection-warning" role="alert"><div><strong>暂停状态尚未保存</strong><p>本次运行已暂停。请在重启插件前重新保存。</p></div><button id="btnHoldAccount" data-guard-account="'+esc(id)+'">重新保存暂停状态</button></section>';
+    var active=accounts.find(function(a){return a.id===id;});
+    var accountPicker=accounts.length>1?'<label for="connectionAccount">机器人 QQ 配置</label><select id="connectionAccount"'+(waiting||switching?' disabled':'')+'>'+
+      (active?'':'<option value="">默认配置</option>')+
+      accounts.map(function(a){return '<option value="'+esc(a.id)+'"'+(a.id===id?' selected':'')+'>'+esc(a.name||'未命名账号')+'</option>';}).join('')+'</select>':'';
+    var shownQQ=l.identity?.id||'';
+    var accountField=scanFirst?(shownQQ?'<div class="connection-account"><span>当前 QQ</span><strong>'+esc(l.identity?.nickname?l.identity.nickname+' · '+shownQQ:shownQQ)+'</strong></div>':''):
+      '<div class="connection-account">'+(accountPicker||'<span>机器人 QQ</span><strong>'+esc(active?.name||l.identity?.nickname||'默认配置')+'</strong>')+'</div>';
+    var out='<div class="connection-workbench"><section class="connection-summary" aria-labelledby="connectionHeadline" data-tone="'+tone+'">'+accountField+
+      '<div class="connection-intro"><div><h2 id="connectionHeadline">'+esc(title)+'</h2>'+(description?'<p>'+esc(description)+'</p>':'')+'</div>'+
+      '<div class="connection-primary">'+button(action,label,true)+
+      (deviceStandby?'<button class="primary" data-go="devices" data-go-target="deviceLocal">打开设备与同步</button>':'')+
+      (!scanFirst&&mismatch&&!held&&l.detectedAccountId?button('btnUseDetectedAccount','用已登录的 QQ'):'' )+
+      (scanFirst&&logged&&shownQQ&&l.canSwitchScan!==false&&!switching&&!l.bridgePending?button('btnSwitchScan','更换 QQ 账号'):'' )+
+      (showWindowInCard?button('btnQQWindow','显示 QQ 窗口'):'' )+'</div></div>'+
+      '<div id="loginHint" class="connection-feedback" role="status"></div>';
+    if(qr)out+='<div class="connection-qr"><div class="connection-qr-content"><div id="qrBox" aria-label="QQ 登录二维码"></div>'+
+      '<div class="connection-qr-instructions"><p id="qrAge" class="connection-note" role="status"></p>'+
+      (!scanFirst||l.canRefreshQr?button('btnQrRefresh','换一个二维码',false):'')+'<div id="connectionQrFeedback" class="connection-feedback" role="status"></div></div></div></div>';
+    if(held&&guard.holdSavePending)out+='<div class="connection-warning" role="alert"><p>暂停状态尚未保存。</p>'+button('btnHoldAccount','重新保存暂停状态')+'</div>';
+    out+='</section>';
 
-    var qqState=logged?'已登录':l.qqLoggedIn===false?'等待该会话登录':'待确认';
-    var signedInId=identity?.id||l.qq||(connected?st.selfId:'');
-    var bridgeState=st.accountPaused?'已暂停':standby?'本机待机':connected?'已连接':checking?'正在核对账号':'未连接';
-    out+='<div class="connection-grid"><section class="connection-panel connection-signals" aria-labelledby="connectionSignalTitle"><h3 id="connectionSignalTitle">连接状态</h3><dl>'+
-      stateRow('桥接用 QQ 会话',logged&&signedInId?qqState+' · '+signedInId:qqState,logged?'ok':'idle')+
-      stateRow('NapCat 桥接',bridgeState,st.accountPaused||standby?'idle':connected?'ok':'idle')+
-      stateRow('QQ 空间',qzoneStateLabel(st.qzone),st.qzone?.state==='ready'?'ok':st.qzone?.state==='auth_required'?'warn':'idle','<button class="connection-link" data-go="qzone">查看空间</button>')+
-      '</dl>'+(st.qzone?.reason?'<p class="connection-note">'+esc(st.qzone.reason)+'</p>':'')+'</section>';
-    var diagnostics=(qqInstall||qqEvidence)?'<details id="connectionDiagnostics" class="connection-disclosure"><summary>连接诊断</summary><div class="connection-disclosure-body"><dl>'+
-      (qqInstall?stateRow('QQ 程序入口',qqInstall.entryVersion||'版本未提供','idle')+
-        stateRow('磁盘已选 QQ 内核',(qqInstall.coreVersion||'版本未提供')+(qqInstall.corePresent===false?'（未找到内核文件）':''),qqInstall.corePresent===false?'warn':'idle'):'')+
-      (qqEvidence?stateRow('桥接进程加载的 QQ 内核',qqEvidence.loadedCoreVersion||'未核实',qqEvidence.loadedCoreVersion?'ok':'idle')+
-        stateRow('桥接 QQ 进程启动',qqEvidence.qqStartedAt?new Date(qqEvidence.qqStartedAt).toLocaleString():'未核实','idle')+
-        stateRow('本次消息接口连接',qqEvidence.transportOpenedAt?new Date(qqEvidence.transportOpenedAt).toLocaleString():'未连接','idle')+
-        stateRow('最近一次桥接启动加载的内核',qqEvidence.lastStartupRuntime?qqEvidence.lastStartupRuntime.coreVersion+' · '+new Date(qqEvidence.lastStartupRuntime.startedAt).toLocaleString():'未核实','idle'):'')+
-      '</dl><p class="connection-note" id="loginDiag"></p></div></details>':'';
-    if(qrVisible){
-      out+='<section class="connection-panel connection-qr" aria-labelledby="connectionQrTitle"><div class="connection-section-heading"><h3 id="connectionQrTitle">扫码登录</h3><button class="connection-link" id="btnQrRefresh" data-guard-account="'+esc(id)+'">换一个二维码</button></div>'+
-        '<div class="connection-qr-content"><div id="qrBox" tabindex="-1" aria-label="QQ 登录二维码"></div><div class="connection-qr-instructions"><p>用机器人账号的手机 QQ 扫码，并在手机上确认。</p><p id="qrAge" class="connection-note" role="status">正在读取二维码状态…</p><div id="connectionQrFeedback" class="connection-feedback" role="status"></div></div></div></section>';
-    }
-    out+='</div>';
-
-    out+='<section class="connection-settings" aria-label="连接设置"><details id="connectionAccounts" class="connection-disclosure"><summary><span>机器人账号</span><small>'+esc(accounts.length?accounts.length+' 个配置':'默认配置')+'</small></summary><div class="connection-disclosure-body">'+
-      '<p class="connection-note">每个配置连接一个 NapCat 服务。切换后桥接会连接所选账号。</p>';
+    var locked=held||waiting||switching||mismatch;
+    out+='<div class="connection-settings"><details id="connectionAdvanced" class="connection-disclosure"><summary>连接设置与诊断</summary>'+
+      '<div class="connection-disclosure-body"><div class="connection-actions">'+
+      (l.canManageQQWindow&&!showWindowInCard?button('btnQQWindow',l.qqWindowShown?'隐藏 QQ 窗口':'显示 QQ 窗口',false,switching):'')+
+      (action==='btnPause'||scanFirst&&!connected&&!held?'':button('btnPause',attention?'我已处理，恢复连接':standby?'在本机启用桥接':st.accountPaused?'恢复连接':'暂停桥接',false,waiting||switching||mismatch||busy))+
+      (action==='btnReconnect'||scanFirst?'':button('btnReconnect','重连',false,locked||busy||attention))+
+      (action==='btnRestartNapCat'||!local||held||scanFirst?'':button('btnRestartNapCat','重启登录服务',false,locked||busy))+
+      button('btnTest','发测试消息',false,locked||attention||!connected)+
+      (!held?button('btnHoldAccount','标记账号受限并暂停',false,waiting||switching):'')+
+      '<button class="danger" id="btnLogout"'+(st.manuallyLoggedOut||waiting||switching||mismatch?' disabled':'')+'>登出</button>'+
+      '</div><div id="connectionServiceFeedback" class="connection-feedback" role="status"></div>'+
+      '<div id="logoutHint" class="connection-feedback" role="status"></div>'+
+      '<div class="connection-setting-row"><span>加载插件时启动本机 QQ</span><button id="autoStartToggle" aria-pressed="'+!!st.autoStart+'">'+(st.autoStart?'已开启':'已关闭')+'</button></div>'+
+      '<details id="connectionAccounts" class="connection-disclosure"><summary>管理机器人账号</summary><div class="connection-disclosure-body">'+
+      (scanFirst&&accountPicker?'<div class="connection-account">'+accountPicker+'</div>':'');
     accounts.forEach(function(a){
-      var selected=a.id===id;
-      out+='<div class="connection-account-row"><div><b>'+esc(a.name||'未命名账号')+'</b>'+(selected?' <span class="connection-tag">使用中</span>':'')+'<code>'+esc(endpoint(a.wsUrl))+'</code></div><div class="connection-actions">'+
-        (selected?'':'<button data-accuse="'+esc(a.id)+'">切换</button>')+
-        '<button class="connection-danger-link" data-accdel="'+esc(a.id)+'">删除</button></div></div>';
+      out+='<div class="connection-account-row"><div><b>'+esc(a.name||'未命名账号')+'</b><code>'+esc(endpoint(a.wsUrl))+'</code></div>'+
+        '<button class="connection-danger-link" data-accdel="'+esc(a.id)+'">删除</button></div>';
     });
-    out+='<details id="connectionAddAccount" class="connection-add"><summary>添加账号</summary><div class="connection-fields">'+
-      '<label for="accName">配置名称<input id="accName" placeholder="例如：日常账号"></label>'+
-      '<label for="accUrl">WebSocket 地址<input id="accUrl" placeholder="ws://127.0.0.1:3101" spellcheck="false" autocapitalize="off"></label>'+
-      '<label for="accToken">访问令牌（可选）<input id="accToken" type="password" autocomplete="off" spellcheck="false"></label>'+
-      '<button id="accAdd" class="primary">添加账号</button></div></details></div></details>';
-
-    out+='<details id="connectionAdvanced" class="connection-disclosure"><summary><span>连接维护</span><small>启动、测试与诊断</small></summary><div class="connection-disclosure-body">'+
-      '<div class="connection-setting-row"><div><b>随插件启动 NapCat</b><p class="connection-note">在当前设备加载插件时启动本机 QQ 服务。</p></div><button id="autoStartToggle" aria-pressed="'+!!st.autoStart+'">'+(st.autoStart?'已开启':'已关闭')+'</button></div>'+
-      (st.autoStart&&!st.autoStartInstalled?'<p class="connection-note">等待保存本机启动设置。</p>':'')+
-      '<div class="connection-actions">'+(qrVisible&&primary!=='btnStart'?button('btnStart'):'')+(primary!=='btnReconnect'?button('btnReconnect'):'')+button('btnTest')+
-      (!held&&primary!=='btnRestartNapCat'?button('btnRestartNapCat'):'')+'<a class="button-link" href="/" target="_blank" rel="noopener">打开 DeepSeek Harness</a></div>'+
-      '<p class="connection-note">测试消息会发送给当前允许的所有私聊对象。</p><div id="connectionServiceFeedback" class="connection-feedback" role="status"></div>'+
-      (st.logFile?'<div class="connection-log"><span>日志文件</span><code>'+esc(st.logFile)+'</code></div>':'')+'</div></details>';
-
-    out+='<details id="connectionSafety" class="connection-disclosure"><summary><span>暂停与登出</span><small>当前账号</small></summary><div class="connection-disclosure-body">'+
-      (primary==='btnPause'?'':'<div class="connection-setting-row"><div><b>暂停桥接</b><p class="connection-note">保留当前配置，之后可恢复连接。</p></div>'+button('btnPause')+'</div>')+
-      (!held?'<div class="connection-setting-row"><div><b>账号受限</b><p class="connection-note">在 QQ 看到限制提示时，可在此暂停收发和登录操作。</p></div><button id="btnHoldAccount" data-guard-account="'+esc(id)+'">标记当前账号受限并暂停</button></div>':'')+
-      '<div class="connection-setting-row"><div><b>手动登出</b><p class="connection-note">停止本机机器人对应的 QQ 与 NapCat，保留凭据、设置和聊天记录。</p></div><button class="danger" id="btnLogout"'+(st.manuallyLoggedOut?' disabled':'')+'>'+(st.manuallyLoggedOut?'已手动登出':'手动登出')+'</button></div>'+
-      '<p id="logoutHint" class="connection-feedback" role="status">'+(st.manuallyLoggedOut?'等待手动重新登录。':'')+'</p></div></details>'+diagnostics+'</section></div>';
+    out+='<div class="connection-fields"><label for="accName">配置名称<input id="accName" placeholder="多个本机账号可填 QQ 号"></label>'+
+      '<label for="accUrl">WebSocket 地址<input id="accUrl" placeholder="ws://127.0.0.1:3001" spellcheck="false" autocapitalize="off"></label>'+
+      '<label for="accToken">访问令牌<input id="accToken" type="password" autocomplete="off" spellcheck="false"></label>'+
+      '<button id="accAdd">添加账号</button></div></div></details>'+
+      '<details id="connectionDiagnostics" class="connection-disclosure"><summary>连接详情</summary><div class="connection-disclosure-body">'+
+      '<p class="connection-note">QQ '+(logged?'已登录':'待登录')+' · 消息连接'+(connected?'已接通':st.accountPaused?'已暂停':'未接通')+'</p>'+
+      (l.qqInstallation?.coreVersion?'<p class="connection-note">QQ 内核 '+esc(l.qqInstallation.coreVersion)+'</p>':'')+
+      (l.qqConnectionEvidence?.loadedCoreVersion?'<p class="connection-note">当前进程内核 '+esc(l.qqConnectionEvidence.loadedCoreVersion)+'</p>':'')+
+      '<p class="connection-note" id="loginDiag"></p>'+
+      (st.logFile?'<div class="connection-log"><span>日志文件</span><code>'+esc(st.logFile)+'</code></div>':'')+
+      '<p class="connection-note">测试消息会发给当前允许的所有私聊对象。</p></div></details></div></details></div></div>';
     return out;
   }
+
 
   function viewSessions() {
     var st = data.status;
@@ -1753,6 +1815,12 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
     return out ? '<details class="usage-note"><summary>使用说明与账号风险</summary>' + out + '</details>' : '';
   }
 
+  function customCardDraft(card){
+    var extra=data.settings.presetPrompts?.[card.id],body=card.prompt||'';
+    if(!extra?.trim())return body;
+    if(!body.trim()||extra.trim()===body.trim())return extra;
+    return extra+'\n\n'+body;
+  }
   function viewPersonaContent() {
     var s = data.settings;
     var hidden = s.hiddenPresets || [];
@@ -1760,8 +1828,8 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
     var baseDefault = (data.status && data.status.basePersonaDefault) || '';
     var cardActive = (data.status && data.status.persona && data.status.persona.id) ? data.status.persona.id !== 'config' : !!(data.settings.activePersonaId && data.settings.activePersonaId !== 'self');
     var currentName = (data.status && data.status.personaName) || '';
-    var out = '<div class="card persona-self"><h2>自我卡（空人设卡）</h2>' +
-      '<div class="muted" style="margin-bottom:8px">写下她一贯看重的事、兴趣和说话习惯。留空会使用默认自我。</div>' +
+    var out = '<div class="card persona-self"><h2>自我卡</h2>' +
+      '<div class="muted" style="margin-bottom:8px">使用自我卡或选中正文为空的角色卡时，聊天会读取这里的文字。其他角色使用各自的正文。此栏留空会使用默认自设。</div>' +
       '<textarea id="basePersona" style="min-height:140px">' + esc(base !== '' ? base : baseDefault) + '</textarea>' +
       '<div class="btnrow" style="margin-top:8px"><button class="primary" id="baseSave">保存（下条消息生效）</button>' +
       '<button id="baseReset">恢复默认</button>' +
@@ -1775,7 +1843,7 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
     });
     var customIds = custom.map(function (p) { return p.id; });
     var items = presetItems.filter(function (p) { return customIds.indexOf(p.id) === -1; }).concat(custom.map(function (p) {
-      return { id: p.id, name: p.name, prompt: p.prompt, isPreset: false };
+      return { id: p.id, name: p.name, prompt: customCardDraft(p), isPreset: false };
     }));
 
     out += '<div class="card"><h2>人设卡</h2>' +
@@ -1814,14 +1882,14 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
       '<button class="primary" id="pImportBtn" style="margin-top:8px">导入</button></div>';
 
     out += '<div class="card"><h2>AI 生成人设</h2><div class="muted" style="margin-bottom:8px">用 DSH 同一个模型和登录态，不另配 key。</div>' +
-      '<input id="aiPersonaDesc" placeholder="例如：一个嘴很毒的健身教练，说话短，爱催人练">' +
+      '<input id="aiPersonaDesc" placeholder="写下你想保留的身份、喜好或经历">' +
       '<button class="primary" id="aiPersonaBtn" style="margin-top:8px">生成人设</button>' +
       '<div id="aiPersonaOut" class="muted" style="margin-top:10px;white-space:pre-wrap"></div></div>';
 
     out += '<div class="card"><h2>试聊预览</h2>' +
-      '<div class="muted" style="margin-bottom:8px">用这个人设的提示词直接问模型：不经过 QQ，也不影响真实会话。改完人设先在这儿试一句。</div>' +
+      '<div class="muted" style="margin-bottom:8px">每次用选中的卡独立试聊一句。真实 QQ 的聊天记录和相处经验只在对应会话中使用。</div>' +
       '<select id="pvPersona">' +
-      '<option value="self"' + (!s.activePersonaId || s.activePersonaId === 'self' ? ' selected' : '') + '>自我（空卡）</option>' +
+      '<option value="self"' + (!s.activePersonaId || s.activePersonaId === 'self' ? ' selected' : '') + '>自我卡</option>' +
       items.map(function (p) { return '<option value="' + esc(p.id) + '"' + (s.activePersonaId === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select>' +
       '<textarea id="pvText" placeholder="说一句，比如：今天好累" style="margin-top:8px;min-height:72px"></textarea>' +
       '<div class="btnrow" style="margin-top:8px"><button class="primary" id="pvGo">让她回一句</button>' +
@@ -1883,7 +1951,7 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
       '<button class="primary" id="groupAdd">添加</button></div>' +
       '<p class="muted">停用某个群会停止接话、主动消息及尚未发出的回复，保留群号、设置和历史；重新启用后继续使用。</p><label class="check-field"><input id="groupRequireAt" type="checkbox"'+(data.settings.groupRequireAt!==false?' checked':'')+'>没有日程群时段时，仅被 @ 才参与</label>' +
       '<div class="btnrow"><button class="primary" id="groupSave">保存群聊规则</button></div>' +
-      '<p class="muted">日程里的群时段会写明参与哪些群、什么情况离开；到点自动开启和结束，不需要固定停用窗口或冷却。本地模式被 @ 后会开启 2 分钟关注窗口；生成回复、语音或图片时暂停倒计时，再次 @ 重新计满 2 分钟。窗口内的群消息先用最小额度判断“和她有没有关系 / 她是否感兴趣”，不启用聊天上下文和记忆；判断为是才进入正常回复，否则不回。模型可以选择 [skip] 不发言。</p></div>';
+      '<p class="muted">开启此项时，群友 @ 她后有两分钟可以直接接话，再次 @ 会重新计时，生成回复期间暂停计时。日程安排的群聊时段也可直接接话。关闭此项后，已启用群里的普通消息也会分批进入判断，可能增加模型费用。API 和本地模式都会结合当前角色、本群的相处经验和最近的对话决定是否开口。</p></div>';
     return out;
   }
 
@@ -2206,20 +2274,38 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
     out += '</div>';
     return out;
   }
-  var growthSelection='';
+  var growthSelection='',growthCardContext='';
   function growthMarkup(){
-    var g=featureData?.personaGrowth||{},scopes=g.scopes||[],c=data.settings.personaGrowth||{},chosen=scopes.filter(function(s){return (s.meta.key||'')+'|'+s.meta.personaId===growthSelection;})[0]||scopes.filter(function(s){return s.history?.length;})[0]||scopes[0];
-    if(chosen)growthSelection=(chosen.meta.key||'')+'|'+chosen.meta.personaId;
-    var out='<div class="card"><h2>人设成长（日常观察 + 按月固化）</h2><p class="muted">每天结束且交流足够时，先做一次短期观察，最多留一条小变化，按保留天数自行消退；自然月归档后再固化为长期设定。手写核心人设保留，联系人的相处设定分别积累，改动有依据且可回退。</p><label class="check-field"><input type="checkbox" id="grEnabled"'+(c.enabled!==false?' checked':'')+'>根据日/月记忆自动成长</label><label class="check-field"><input type="checkbox" id="grDaily"'+(c.daily!==false?' checked':'')+'>每天做一次短期观察</label><div class="form-two"><label class="field">小变化保留天数<input id="grDailyDays" type="number" min="1" max="60" value="'+Number(c.dailyDays??14)+'"></label><label class="field">当天至少几条你的发言才观察<input id="grDailyMinUser" type="number" min="1" max="50" value="'+Number(c.dailyMinUser??4)+'"></label></div><div class="btnrow"><button id="grSave" class="primary">保存成长设置</button><button id="grProcess">检查已归档日/月</button></div><label class="field">查看范围<select id="grScope">'+scopes.map(function(s){var id=(s.meta.key||'')+'|'+s.meta.personaId;return '<option value="'+esc(id)+'"'+(id===growthSelection?' selected':'')+'>'+esc(personaLabel(s.meta.personaId)+' · '+(s.meta.key?notesLabel(s.meta.key):'角色自身日常'))+'</option>';}).join('')+'</select></label>';
-    var stable=chosen?.effective||[],recent=chosen?.recent||[];
-    if(!stable.length&&!recent.length&&!chosen?.history?.length)out+='<p class="muted">还没有成长记录。日观察会在一天结束、交流足够后出现；月度设定要等自然月归档，不会拿几天聊天冒充整个月。</p>';
-    else{
-      if(stable.length)out+='<h3>长期生效（按月固化）</h3>'+stable.map(function(x){return '<p>'+esc(x.text)+'</p>';}).join('');
-      if(recent.length)out+='<h3>最近的小变化</h3>'+recent.map(function(x){return '<p>'+esc(x.text)+' <small class="muted">（'+esc(new Date(x.expiresAt).toLocaleDateString())+' 前有效）</small></p>';}).join('');
-      var levelOf=function(h){return h.level||(String(h.id||'').indexOf('day:')===0?'day':'month');},hist=chosen?.history||[],renderHist=function(h){var day=levelOf(h)==='day',label=day?((h.start||'')+' · 日观察'):((h.month||'')+' · 月成长');return '<div class="row"><span>'+esc(label)+(h.reverted?' · 已回退':' · '+h.changes.length+'项变化')+'</span>'+(!h.reverted?'<button class="small" data-growth-revert="'+esc(h.id)+'">回退这次</button>':'')+'</div>';};
-      out+=hist.filter(function(h){return levelOf(h)==='day';}).slice(-3).reverse().map(renderHist).join('')+hist.filter(function(h){return levelOf(h)==='month';}).slice(-3).reverse().map(renderHist).join('');
+    var scopes=featureData?.personaGrowth?.scopes||[], c=data.settings.personaGrowth||{};
+    var scopeId=s=>(s.meta.key||'')+'|'+s.meta.personaId;
+    var cardId=data.status?.persona?.id||data.settings.activePersonaId||'config',context=JSON.stringify([data.settings.activeAccountId,cardId]);
+    if(context!==growthCardContext){growthSelection='';growthCardContext=context;}
+    var chosen=scopes.find(s=>scopeId(s)===growthSelection)||scopes.find(s=>s.meta.personaId===cardId&&!s.meta.key)||scopes.find(s=>s.meta.personaId===cardId)||scopes[0];
+    if(chosen)growthSelection=scopeId(chosen);
+    var options=scopes.map(s=>'<option value="'+esc(scopeId(s))+'"'+(scopeId(s)===growthSelection?' selected':'')+'>'+esc(personaLabel(s.meta.personaId)+' · '+(s.meta.key?notesLabel(s.meta.key):'角色自身日常'))+'</option>').join('');
+    var out='<div class="card"><h2>人设成长</h2><p class="muted">日观察到期后淡出。月度回顾可以从不同日子的经历中留下偏好，也可以没有变化。和某位联系人的相处习惯只对那段关系生效，手写卡正文由你编辑。</p>'+
+      '<label class="check-field"><input type="checkbox" id="grEnabled"'+(c.enabled!==false?' checked':'')+'>根据日/月记忆自动成长</label>'+
+      '<label class="check-field"><input type="checkbox" id="grDaily"'+(c.daily!==false?' checked':'')+'>启用日观察</label>'+
+      '<div class="form-two"><label class="field">日观察保留天数<input id="grDailyDays" type="number" min="1" max="60" value="'+Number(c.dailyDays??14)+'"></label><label class="field">聊天日观察所需的对方发言数<input id="grDailyMinUser" type="number" min="1" max="50" value="'+Number(c.dailyMinUser??4)+'"></label></div>'+
+      '<div class="btnrow"><button id="grSave" class="primary">保存成长设置</button><button id="grProcess">检查已归档日/月</button></div>';
+    if(options)out+='<label class="field">查看范围<select id="grScope">'+options+'</select></label>';
+    var stable=chosen?.effective||[],recent=chosen?.recent||[],history=chosen?.history||[];
+    if(stable.length)out+='<h3>长期倾向</h3>'+stable.map(x=>'<p>'+esc(x.text)+'</p>').join('');
+    if(recent.length)out+='<h3>近期观察</h3>'+recent.map(x=>'<p>'+esc(x.text)+' <small class="muted">有效至 '+esc(new Date(x.expiresAt).toLocaleDateString())+'</small></p>').join('');
+    function historyItem(h){
+      var label=h.level==='day'||String(h.id).startsWith('day:')?(h.start||h.id.slice(4))+' 日观察':(h.month||h.id.slice(6,13))+' 月度回顾';
+      var rows=(h.changes||[]).map(function(change,i){
+        var reverted=h.reverted||change.reverted,quotes=change.evidence?.map(e=>e.quote)||[change.quote];
+        var basis=Array.from(new Set(quotes.filter(Boolean))).map(q=>'<p class="muted">'+esc(q)+'</p>').join('');
+        return '<div class="row"><span>'+esc(change.text)+'</span>'+(reverted?'<small>已回退</small>':'<button class="small" data-growth-revert="'+esc(h.id)+'" data-growth-index="'+i+'" data-growth-text="'+esc(change.text)+'">回退这项</button>')+'</div>'+basis;
+      }).join('');
+      return '<details><summary>'+esc(label)+'</summary>'+rows+'</details>';
     }
-    if(chosen?.status?.reason)out+='<p class="muted">'+esc(chosen.status.reason)+'</p>';return out+'</div>';
+    var changed=history.filter(h=>h.changes?.length);
+    if(changed.length)out+='<details><summary>查看依据与回退</summary>'+changed.slice().reverse().map(historyItem).join('')+'</details>';
+    if(!stable.length&&!recent.length&&!changed.length)out+='<p class="muted">当前没有成长记录。归档后，有依据的变化会出现在这里。</p>';
+    if(chosen?.status?.reason)out+='<p class="muted">'+esc(chosen.status.reason)+'</p>';
+    return out+'</div>';
   }
   var visualPanelTimer=null,visualFloatKey='';
   function mobileVisualPanelMarkup(){
@@ -3214,6 +3300,46 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
     hint.style.color = danger ? 'var(--danger)' : 'var(--ink3)';
   }
 
+  function updateConnectionLoginButtons() {
+    document.querySelectorAll('[data-login-command]').forEach(function(button){
+      if(connectionLoginBusy&&!button.disabled){button.disabled=true;button.dataset.loginBusy='';}
+      if(!connectionLoginBusy&&button.hasAttribute('data-login-busy')){button.disabled=false;button.removeAttribute('data-login-busy');}
+    });
+  }
+
+  function bindConnectionLoginButton(id, handler) {
+    var button=$(id);
+    if(!button)return;
+    button.onclick=async function(){
+      if(connectionLoginBusy||switchingAccount)return;
+      connectionLoginBusy=true;
+      updateConnectionLoginButtons();
+      try{await handler(button);}
+      finally{connectionLoginBusy=false;updateConnectionLoginButtons();}
+    };
+  }
+
+  async function submitScanFirstAction(button,action,switching) {
+    var accountId=button.dataset.guardAccount;
+    var expectedQQ=button.dataset.expectedQq;
+    try{
+      if(switching&&!await askConfirm('要退出桥接专用 QQ 的当前账号，重新扫码登录另一个账号吗？'))return;
+      var input={action,accountId};
+      if(expectedQQ)input.expectedQQ=expectedQQ;
+      if(switching)input.confirmSwitch=true;
+      loginHint(action==='bridge'?'正在接通消息…':'正在启动扫码登录…',false,button);
+      var result=await api('POST','/im-bridge/login',input);
+      if(action==='bridge')await load();
+      else await syncLiveSnapshot();
+      if(tab==='connection'){
+        if(action==='scan')await paintQr(true);
+        if(result.message)loginHint(result.message,false,button);
+      }
+    }catch(error){
+      if(tab==='connection')loginHint(error.message,true,button);
+    }
+  }
+
   function showQrMeta(v) {
     var hint = $('qrAge');
     if (!hint) return;
@@ -3221,7 +3347,7 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
     var age = Math.max(0, Math.round(v.ageSeconds || 0));
     var descriptions = { ready: 'QQ 已登录，等待桥接连接。', qrcode_scanned: '二维码已扫码，请在手机 QQ 确认。', generating_qrcode: '正在申请新二维码…', reconnecting: 'QQ 正在重新连接，请稍候…', initializing: 'NapCat 正在初始化，请稍候…', offline: 'QQ 当前离线，请启动 NapCat 或更换二维码。' };
     if (v.error) hint.textContent = '二维码状态：' + v.error;
-    else if (v.expired) hint.textContent = '当前二维码已过期，请点击「换一个二维码」。旧图仅供识别，不能继续扫码。';
+    else if (v.expired) hint.textContent = '二维码已过期，请换一个。';
     else if (descriptions[status]) hint.textContent = descriptions[status];
     else if (v.available === false || !v.exists) hint.textContent = '还没有可扫描的二维码，请先启动 NapCat。启动后会自动读取二维码。';
     else hint.textContent = '二维码更新于 ' + age + ' 秒前，请用手机 QQ 扫码并确认登录。';
@@ -3244,7 +3370,9 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
       if (!current()) return;
       showQrMeta(meta);
       if (meta.available === false || meta.expired || !meta.exists) {
-        if (!box.querySelector('img')) box.innerHTML = '<div class="muted">' + esc(meta.error || (meta.status === 'ready' ? 'QQ 已登录，正在等待桥接连接。' : '等待 NapCat 生成可扫描的二维码…')) + '</div>';
+        if(qrObjectUrl){URL.revokeObjectURL(qrObjectUrl);qrObjectUrl='';}
+        box.removeAttribute('data-qr-version');
+        box.replaceChildren();
         return;
       }
       var version = String(meta.updatedAt || meta.version || '');
@@ -3389,7 +3517,7 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
     if($('localImportOutput'))$('localImportOutput').onchange=function(){var output=this.value?JSON.parse(this.value):null;if($('localImportTextField'))$('localImportTextField').value=output?.field||'text';captureLocalImport();renderPane();};
     if((el=$('localImportConfirm')))el.onclick=function(){
       var button=this;captureLocalForm();captureLocalImport();var s=localImportState;button.disabled=true;
-      localPost({action:'import-workflow',token:s.token,name:s.name,description:s.description,kind:s.kind,inputs:s.inputs,output:s.output,activateChat:s.activateChat===true}).then(function(result){
+      localPost({action:'import-workflow',token:s.token,name:s.name,description:s.description,kind:s.kind,inputs:s.inputs,output:s.output,activateChat:s.activateChat===true,loras:s.loras||[]}).then(function(result){
         localWorkflowDraft=localWorkflowDraft.filter(function(x){return x.id!==result.entry.id;}).concat(result.entry);
         if(result.entry.kind!=='chat'&&!localDefaultsDraft[result.entry.kind])localDefaultsDraft[result.entry.kind]=result.entry.id;
         localConfigDraft.workflowLibrary=localWorkflowDraft;
@@ -3400,6 +3528,12 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
       }).catch(function(error){button.disabled=false;toast('导入失败：'+error.message);});
     };
     document.querySelectorAll('[data-local-workflow-inspect]').forEach(function(button){button.onclick=function(){var item=localWorkflowDraft[Number(this.dataset.localWorkflowInspect)];if(item?.id)analyzeLocalWorkflow({workflowId:item.id,kind:item.kind});};});
+    function loraRowOf(el){return localLoraRowOf(el);}
+    document.querySelectorAll('[data-lora-switch]').forEach(function(box){box.onchange=function(){var row=loraRowOf(box);if(!row)return;row.switch=box.checked;var state=box.closest('[data-lora-row]').querySelector('[data-lora-enabled]');if(state)state.disabled=!box.checked;};});
+    document.querySelectorAll('[data-lora-enabled]').forEach(function(select){select.onchange=function(){var row=loraRowOf(select);if(row)row.enabled=select.value==='true';};});
+    document.querySelectorAll('[data-lora-triggers]').forEach(function(area){area.oninput=function(){var row=loraRowOf(area);if(row)row.triggerWords=area.value;};});
+    document.querySelectorAll('[data-local-lora-read]').forEach(function(button){button.onclick=function(){var item=localWorkflowDraft[Number(this.dataset.localLoraRead)];if(!item?.id)return;button.disabled=true;localPost({action:'workflow-parameters',parameterAction:'describe',workflowId:item.id}).then(function(v){localLoraViews[item.id]={rows:v.loras||[]};renderPane();toast('已读取 '+(v.loras||[]).length+' 个 LoRA 节点');}).catch(function(error){button.disabled=false;toast('读取 LoRA 节点失败：'+error.message);});};});
+    document.querySelectorAll('[data-local-lora-save]').forEach(function(button){button.onclick=function(){var item=localWorkflowDraft[Number(this.dataset.localLoraSave)],view=item&&localLoraViews[item.id];if(!view)return toast('请先读取 LoRA 节点');button.disabled=true;localPost({action:'workflow-parameters',parameterAction:'save-loras',workflowId:item.id,loras:view.rows}).then(function(result){var saved=result.config?.workflowLibrary?.find(function(w){return w.id===item.id;});if(saved){localWorkflowDraft.forEach(function(w){if(w.id===item.id)w.loras=saved.loras;});if(localConfigDraft)localConfigDraft.workflowLibrary=localWorkflowDraft;}localLoraViews[item.id]={rows:result.loras||[]};renderPane();toast('LoRA 开关已保存并回读核对，下一次任务生效');}).catch(function(error){button.disabled=false;toast('LoRA 开关未保存：'+error.message);});};});
     if((el=$('localModelsRefresh')))el.onclick=function(){
       var button=this;button.disabled=true;$('localModelsHint').textContent='正在读取模型列表…';
       localPost({action:'list-models',baseUrl:$('localModelBaseUrl').value.trim()}).then(function(result){
@@ -3526,8 +3660,8 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
       imageReady.then(function (dataUrl) {
         var content = [{ type: 'text', text: text }];
         if (dataUrl) content.push({ type: 'image_url', image_url: { url: dataUrl } });
-        var messages = [{ role: 'system', content: String((data && data.settings && data.settings.basePersona) || '') }, { role: 'user', content: dataUrl ? content : text }];
-        return localPost({ action: 'test', messages: messages });
+        var messages = [{ role: 'user', content: dataUrl ? content : text }];
+        return localPost({ action: 'test', text: text, messages: messages });
       }).then(function (v) {
         var files = (v.attachments || []).map(function (item) { return item.kind + ' · ' + item.file; });
         localTrialResult={text:String(v.text || v.spokenText || '') + '\n' + (files.length ? files.join('\n') : '没有媒体附件') + '\n（' + (Number(v.elapsedMs || 0) / 1000).toFixed(1) + ' 秒；QQ 未发送）',receipts:'receipts\n'+JSON.stringify(v.receipts||[],null,2)};paintLocalTrial();void refreshLocalRun();
@@ -3589,12 +3723,26 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
       var btn = $(pair[0]);
       if (btn) btn.onclick = async function () { $('sendText').value = pair[1]; };
     });
-    if ((el = $('connectionFocusQr'))) el.onclick = function () {
-      var box=$('qrBox');if(box){box.scrollIntoView({block:'center'});box.focus({preventScroll:true});}
-    };
-    if ((el = $('btnStart'))) el.onclick = async function () {
-      var button = this;
-      button.disabled = true;
+    bindConnectionLoginButton('btnScan',button=>submitScanFirstAction(button,'scan',false));
+    bindConnectionLoginButton('btnSwitchScan',button=>submitScanFirstAction(button,'scan',true));
+    bindConnectionLoginButton('btnBridge',button=>submitScanFirstAction(button,'bridge',false));
+    bindConnectionLoginButton('btnQQWindow',async function(button){
+      try{
+        var result=await api('POST','/im-bridge/login',{action:login?.qqWindowShown?'hide-window':'show-window',accountId:button.dataset.guardAccount});
+        await syncLiveSnapshot();
+        toast(result.message);
+      }catch(error){toast(error.message);}
+    });
+    bindConnectionLoginButton('btnSwitchLocal',async function(button){
+      try {
+        if(!await askConfirm('切换到当前选中的机器人账号？桥接专用 QQ 会短暂退出并重新启动。'))return;
+        var result=await api('POST','/im-bridge/login',{action:'switch',accountId:button.dataset.guardAccount,switchFrom:button.dataset.switchFrom});
+        toast(result.message);
+        await syncLiveSnapshot();
+        if(tab==='connection')paintQr(true);
+      }catch(error){toast('切换登录失败：'+error.message);}
+    });
+    bindConnectionLoginButton('btnStart',async function(button){
       loginHint('正在检查 QQ 登录状态…',false,button);
       try {
         var v = await api('POST', '/im-bridge/login', { action: 'start',accountId:button.dataset.guardAccount });
@@ -3602,30 +3750,25 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
         await syncLiveSnapshot();
         if(tab==='connection')paintQr(true);
       } catch (error) { loginHint('启动失败：' + error.message, true,button); }
-      finally { button.disabled = false; }
-    };
-    if ((el = $('btnQrRefresh'))) el.onclick = async function () {
-      var button = this;
-      button.disabled = true;
+    });
+    bindConnectionLoginButton('btnQrRefresh',async function(button){
       loginHint('正在向 NapCat 申请一个新二维码…',false,button);
       try {
         var v = await api('POST', '/im-bridge/login', { action: 'qr-refresh',accountId:button.dataset.guardAccount });
         loginHint(v.message || (v.restarting ? '正在重新建立登录，请等待新二维码…' : '新二维码请求已完成，请用手机 QQ 扫码。'),false,button);
+        await syncLiveSnapshot();
         await paintQr(true);
       } catch (error) { loginHint('更换二维码失败：' + error.message, true,button); }
-      finally { button.disabled = false; }
-    };
-    if ((el = $('btnRestartNapCat'))) el.onclick = async function () {
-      var button = this;
-      button.disabled = true;
+    });
+    bindConnectionLoginButton('btnRestartNapCat',async function(button){
       loginHint('正在重启当前机器人对应的 NapCat…',false,button);
       try {
         var v = await api('POST', '/im-bridge/login', { action: 'restart',accountId:button.dataset.guardAccount });
         loginHint(v.message || '重启请求已提交，请等待二维码或 QQ 登录结果。',false,button);
         paintQr(true);
       } catch (error) { loginHint('重启失败：' + error.message, true,button); }
-      finally { button.disabled = false; }
-    };
+    });
+    updateConnectionLoginButtons();
     if ($('qrBox')) startQrWatch();
     if ((el=$('connectionDiagnostics'))) { el.ontoggle=refreshDiag; refreshDiag(); }
     if ((el = $('autoStartToggle'))) el.onclick = async function () {
@@ -3689,13 +3832,14 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
     if ((el = $('pAdd'))) el.onclick = async function () {
       var name = $('pName').value.trim();
       var prompt = $('pPrompt').value.trim();
-      if (!name || !prompt) { toast('名字和提示词都要填'); return; }
+      if (!name) { toast('请填写角色卡名字'); return; }
       var editing = (data.settings.personae || []).filter(function (p) { return p.id === editingId; })[0];
       var presetIds = presets.map(function (p) { return p.id; });
       var editingIsPreset = editingId !== '' && presetIds.indexOf(editingId) >= 0;
 
       // 内置人设：改文件 + 记一个显示名
       if (editingIsPreset) {
+        if(!prompt){toast('请填写内置卡正文');return;}
         try {
           await api('POST', '/im-bridge/presets', { id: editingId, action: 'save', prompt: prompt });
           var names = Object.assign({}, data.settings.presetNames || {});
@@ -3711,15 +3855,16 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
         return;
       }
 
-      var personae = (data.settings.personae || []).slice();
+      var patch;
       if (editingId) {
-        personae = personae.map(function (p) {
-          return p.id === editingId ? { id: p.id, name: name, preset: 'whale', prompt: prompt } : p;
-        });
+        if(!editing){toast('找不到这张角色卡，请刷新');return;}
+        var edit={id:editingId,name:name};
+        if(customCardDraft(editing).trim()!==prompt)edit.prompt=prompt;
+        patch={editCustomCard:edit};
       } else {
-        personae.push({ id: 'p' + Date.now(), name: name, preset: 'whale', prompt: prompt });
+        patch={personae:(data.settings.personae||[]).concat({id:'p'+Date.now(),name:name,preset:'whale',prompt:prompt})};
       }
-      api('POST', '/im-bridge/settings', { personae: personae }).then(function () {
+      api('POST', '/im-bridge/settings', patch).then(function () {
         toast(editingId ? '已保存' : '已添加');
         editingId = '';
         personaTool = '';
@@ -3849,7 +3994,8 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
     });
     if ((el = $('pExport'))) el.onclick = async function () {
       var el = this; // 捕获当次元素
-      var blob = new Blob([JSON.stringify(data.settings.personae || [], null, 2)], { type: 'application/json' });
+      var cards=(data.settings.personae||[]).map(card=>({...card,prompt:customCardDraft(card)}));
+      var blob = new Blob([JSON.stringify(cards, null, 2)], { type: 'application/json' });
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
       a.href = url; a.download = 'personae.json'; a.click();
@@ -3862,7 +4008,7 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
         if (!Array.isArray(incoming)) throw new Error('需要一个数组');
         var personae = (data.settings.personae || []).slice();
         incoming.forEach(function (p) {
-          if (!p || !p.name || !p.prompt) return;
+          if (!p || !p.name || typeof p.prompt!=='string') return;
           personae.push({ id: 'p' + Date.now() + Math.floor(Math.random() * 1000), name: String(p.name), preset: String(p.preset || 'whale'), prompt: String(p.prompt) });
         });
         api('POST', '/im-bridge/settings', { personae: personae }).then(function () { toast('已导入'); load(); });
@@ -4326,13 +4472,19 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
       try{await api('POST','/im-bridge/settings',{accounts:accounts});toast('已添加');await load();}
       catch(error){toast('添加账号失败：'+error.message);}finally{this.disabled=false;}
     };
-    Array.prototype.forEach.call(document.querySelectorAll('[data-accuse]'), function (btn) {
-      btn.onclick = async function () {
-        btn.disabled=true;
-        try{await api('POST','/im-bridge/settings',{activeAccountId:btn.getAttribute('data-accuse')});toast('已切换账号配置');await load();}
-        catch(error){toast('切换失败：'+error.message);}finally{btn.disabled=false;}
-      };
-    });
+    async function selectConnectionAccount(accountId){
+      if(switchingAccount||accountId===undefined)return;
+      if(connectionLoginBusy){var picker=$('connectionAccount');if(picker)picker.value=data.settings.activeAccountId||'';return;}
+      switchingAccount=true;
+      try{
+        var saved=api('POST','/im-bridge/settings',{activeAccountId:accountId});
+        renderPane();
+        await saved;
+      }catch(error){toast('切换失败：'+error.message);}
+      finally{switchingAccount=false;await load();}
+    }
+    if ((el = $('connectionAccount'))) el.onchange=function(){return selectConnectionAccount(this.value);};
+    if ((el = $('btnUseDetectedAccount'))) el.onclick=function(){return selectConnectionAccount(login?.detectedAccountId);};
     Array.prototype.forEach.call(document.querySelectorAll('[data-accdel]'), function (btn) {
       btn.onclick = async function () {
         var id = btn.getAttribute('data-accdel');
@@ -4572,7 +4724,7 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
   var personaTool = '';
 
   function formKey(el) {
-    if(/^biliTrack/.test(el.id))return '';
+    if(el.id==='connectionAccount'||/^biliTrack/.test(el.id))return '';
     const audioCard=el.closest('[data-rh-kind]');
     if(audioCard&&['preset','workflowName','mode','id','instanceType','outputIndex','outputNodeId','nodes','referenceAudio','songAudio','songTitle','songArtist','allowLocal'].includes(el.name))return 'audio:'+audioCard.dataset.rhKind+':'+el.name;
     if(el.matches('[data-wf],[data-map]')){
@@ -4719,7 +4871,7 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
     if ('websites' in payload) add(['websitesEnabled','websitesLearning','websitesAutoShare','websitesInterval','websitesSources']);
     if ('media' in payload) add(['videoPlusEnabled','mediaBoost']);
     if ('basePersona' in payload) add(['basePersona']);
-    if ('personae' in payload) add(['pName@' + (editId || 'new'), 'pPrompt@' + (editId || 'new'), 'pImport']);
+    if ('personae' in payload || 'editCustomCard' in payload) add(['pName@' + (editId || 'new'), 'pPrompt@' + (editId || 'new'), 'pImport']);
     if ('owners' in payload) add(['ownersInput']);
     if ('whitelist' in payload) add(['qqInput']);
     if ('groups' in payload) add(['groupInput']);
@@ -4892,9 +5044,15 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
     renderPane();
   }
 
-  function connectionLoginSignature() {
-    return JSON.stringify([login?.selectedAccountId,login?.connected,login?.qqLoggedIn,login?.loginPhase,
-      login?.identity,login?.canScan,login?.qrAvailable,login?.qrUpdatedAt,login?.error,login?.qqInstallation,login?.qqConnectionEvidence]);
+  function connectionViewSignature() {
+    var status=data.status;
+    return JSON.stringify([data.settings.activeAccountId,status.connected,status.localConnectionNote,status.accountPaused,
+      status.accountNeedsAttention,status.loginGuard,status.manuallyLoggedOut,status.autoStart,
+      login?.selectedAccountId,login?.connected,login?.qqLoggedIn,login?.loginPhase,login?.loginMode,login?.qq,
+      login?.identity,login?.switchFrom,login?.detectedAccountId,login?.canRefreshQr,login?.canManageQQWindow,
+      login?.qqWindowShown,login?.canScan,login?.qrAvailable,login?.qrUpdatedAt,login?.error,login?.qqInstallation,
+      login?.qqConnectionEvidence,login?.requiresDeviceSwitch,login?.canStartScan,login?.canSwitchScan,login?.canBridge,
+      login?.bridgePending,login?.bridgeError,login?.accountHeld]);
   }
 
   async function syncLiveSnapshot() {
@@ -4908,8 +5066,6 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
       if (epoch !== mutationEpoch || revision !== loadRevision) return;
       alignHomeQQProfile(snapshot[0]);
       if (formScope(snapshot[0])!==formScope(data)) { await load(); return; }
-      var oldStatus = data.status;
-      var oldLoginView=connectionLoginSignature();
       if (snapshot[3]) login = snapshot[3];
       data = snapshot[0]; var previousUiDevice=uiDevice; mobileUiPolicy();if(previousUiDevice!==uiDevice){rememberDraft(renderedTab);initNavigation();renderPane();}
       if (snapshot[2]) featureData = snapshot[2];
@@ -4920,7 +5076,7 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
       if ($('liveSnapshot')) $('liveSnapshot').textContent = '同步于 ' + new Date(lastSnapshotAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
       updateHomeNumbers();
       if(tab==='overview'&&!modalOpen)renderOverviewIfChanged();
-      if (tab === 'connection' && !modalOpen && !Object.keys(pageDrafts.connection || {}).length && (oldStatus.connected !== data.status.connected || oldStatus.accountPaused !== data.status.accountPaused || oldStatus.accountNeedsAttention !== data.status.accountNeedsAttention || oldStatus.loginGuard?.userHold !== data.status.loginGuard?.userHold || oldStatus.loginGuard?.holdSavePending !== data.status.loginGuard?.holdSavePending || oldStatus.manuallyLoggedOut !== data.status.manuallyLoggedOut || oldLoginView!==connectionLoginSignature())) {
+      if (tab === 'connection' && !modalOpen && !Object.keys(pageDrafts.connection || {}).length && renderedConnectionSignature!==connectionViewSignature()) {
         renderPane();
       }
     } catch (error) {
@@ -4933,7 +5089,17 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
     if($('grSave'))$('grSave').onclick=async function(){try{await api('POST','/im-bridge/settings',{personaGrowth:{enabled:$('grEnabled').checked,daily:$('grDaily').checked,dailyDays:Number($('grDailyDays').value)||14,dailyMinUser:Number($('grDailyMinUser').value)||4}});await load();toast('成长设置已保存');}catch(e){toast(e.message);}};
     if($('grScope'))$('grScope').onchange=function(){rememberDraft('persona');growthSelection=this.value;renderPane();};
     if($('grProcess'))$('grProcess').onclick=async function(){try{await api('POST','/im-bridge/features/persona-growth',{action:'process'});await load();toast('已检查已归档的日观察和月度成长');}catch(e){toast(e.message);}};
-    document.querySelectorAll('[data-growth-revert]').forEach(function(button){button.onclick=async function(){try{var scope=(featureData.personaGrowth?.scopes||[]).filter(function(s){return (s.meta.key||'')+'|'+s.meta.personaId===growthSelection;})[0];await api('POST','/im-bridge/features/persona-growth',{action:'revert',id:button.getAttribute('data-growth-revert'),key:scope.meta.key||'',personaId:scope.meta.personaId});await load();toast('这次成长已回退');}catch(e){toast(e.message);}};});
+    document.querySelectorAll('[data-growth-revert]').forEach(function(button){
+      button.onclick=async function(){
+        var scope=(featureData.personaGrowth?.scopes||[]).find(s=>(s.meta.key||'')+'|'+s.meta.personaId===growthSelection);
+        if(!scope)return;
+        button.disabled=true;
+        try{
+          await api('POST','/im-bridge/features/persona-growth',{action:'revert',id:button.dataset.growthRevert,changeIndex:Number(button.dataset.growthIndex),expectedText:button.dataset.growthText,key:scope.meta.key||'',personaId:scope.meta.personaId});
+          await load();toast('这项成长已回退');
+        }catch(e){button.disabled=false;toast(e.message);}
+      };
+    });
     bindVisualPanel();
     if($('agSave'))$('agSave').onclick=async function(){try{if($('agBackground')&&typeof data.settings.agency?.preferBackground!=='boolean')throw Error('后台优先设置需要新版后台，请先自行重启 DSH；原设置未改。');if($('agBrowserExecutable')&&typeof data.settings.agency?.browserExecutable!=='string')throw Error('浏览器路径设置需要新版后台，请先自行重启 DSH 再保存；原有设置已保留。');await api('POST','/im-bridge/settings',{agency:{enabled:$('agEnabled').checked,autonomous:$('agAutonomous').checked,browser:$('agBrowser').checked,...optionalSetting('agDesktop','desktop','checked'),...optionalSetting('agPhone','phone','checked'),...optionalSetting('agBackground','preferBackground','checked'),...optionalSetting('agWorkspace','workspace','value'),...($('agBrowserEngine')?.value?{browserEngine:$('agBrowserEngine').value}:{}),...($('agBrowserExecutable')?{browserExecutable:$('agBrowserEngine')?.value==='dsh'?'':$('agBrowserExecutable').value.trim()}:{})}});await load();toast('设备权限已保存');}catch(e){toast(e.message);}};
     if($('phStatus'))$('phStatus').onclick=async function(){try{await api('POST','/im-bridge/features/phone',{action:'status'});await load();toast('手机连接已检查');}catch(e){toast(e.message);}};
@@ -4962,7 +5128,7 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
     };
     if ($('btnLogout')) $('btnLogout').onclick = async function () {
       var button = this;
-      if (!await showModal('手动登出将停止 NapCat 和机器人 QQ，并暂停自动重连。本地登录凭据、插件配置与聊天记录保留，之后可用「启动 NapCat / 扫码登录」重新上线。确定登出？', false, '', '确认登出')) return;
+      if (!await showModal('手动登出将停止桥接专用 QQ 和自动重连。本地登录凭据、插件配置与聊天记录保留。确定登出？', false, '', '确认登出')) return;
       button.disabled = true;
       button.textContent = '正在登出…';
       if ($('logoutHint')) $('logoutHint').textContent = '正在停止机器人，请稍候…';
@@ -5017,8 +5183,8 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
     if (!selfCard || !library || !editor || !transfer || !ai || !preview) return html;
 
     var cardActive = (data.status && data.status.persona && data.status.persona.id) ? data.status.persona.id !== 'config' : !!(data.settings.activePersonaId && data.settings.activePersonaId !== 'self');
-    var name = cardActive ? (data.status.personaName || data.status.preset || '人设卡') : '自我（空卡）';
-    var out = '<div class="persona-toolbar"><span class="persona-current">' + icon('whale') + (cardActive ? '当前人设 <b>' + esc(name) + '</b>' : '当前 <b>自我（空卡）</b>') + '</span><div class="btnrow">' + (cardActive ? '<button data-self="1">切回自我卡</button>' : '') + '<button class="primary" data-persona-tool="edit">＋ 新建人设卡</button><button data-persona-tool="ai">' + icon('spark') + 'AI 生成</button><button data-persona-tool="transfer">导入 / 导出</button></div></div>';
+    var name = cardActive ? (data.status.personaName || data.status.preset || '人设卡') : '自我卡';
+    var out = '<div class="persona-toolbar"><span class="persona-current">' + icon('whale') + '当前人设 <b>' + esc(name) + '</b></span><div class="btnrow">' + (cardActive ? '<button data-self="1">切回自我卡</button>' : '') + '<button class="primary" data-persona-tool="edit">＋ 新建人设卡</button><button data-persona-tool="ai">' + icon('spark') + 'AI 生成</button><button data-persona-tool="transfer">导入 / 导出</button></div></div>';
     out += companionMarkup()+personaImageMarkup()+growthMarkup();
     out += '<div class="persona-layout"><div class="persona-library">' + selfCard.outerHTML + library.outerHTML + '</div><aside class="persona-preview">' + preview.outerHTML + '<div class="preview-note">' + icon('shield') + '<span>试聊只在这里预览，不会发送到 QQ，也不改变真实对话。</span></div></aside></div>';
     var titles = { edit: editingId ? '编辑人设卡' : '新建人设卡', ai: 'AI 生成人设卡', transfer: '导入与导出' };
@@ -5246,18 +5412,24 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
 
   var directiveState={items:[],conflicts:[],chats:[],editing:null,loaded:false};
   function directiveTriggerLabel(item){
-    var t=item.trigger||{},kind={manual:'手动',daily:'每天',hourly:'间隔',event:'事件触发'}[t.kind]||'手动';
-    return kind+(t.time?' '+t.time:'');
+    var t=item.trigger||{},kind={manual:'对话规则',daily:'每天',hourly:'间隔',event:'收到消息含'}[t.kind]||'对话规则';
+    return kind+((t.note||t.time)?' '+(t.note||t.time):'');
   }
   function viewDirectives(){
     var d=directiveState,items=d.items||[],editing=d.editing||{};
     var rows=items.map(function(item){
       var warn=(d.conflicts||[]).some(function(c){return c.a===item.id||c.b===item.id;});
       return '<div style="border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:10px 0">'+
-        '<div class="row"><span><b>'+esc(item.name||'未命名')+'</b> '+(item.enabled===false?'<span class="tag">已停用</span>':'<span class="tag">生效中</span>')+(warn?' <span class="tag" style="color:#b42318">有冲突</span>':'')+
-        '<small class="muted" style="display:block">'+esc(directiveTriggerLabel(item))+' · 作用：'+esc(item.scope==='*'?'全部对话':item.scope)+(item.stopWhen?' · 结束条件：'+item.stopWhen:'')+'</small></span>'+
+        '<div class="row"><span><b>'+esc(item.name||'未命名')+'</b> '+(item.enabled===false?'<span class="tag">已停用</span>':'<span class="tag">生效中</span>')+(warn?' <span class="tag">同一时刻</span>':'')+
+        '<small class="muted" style="display:block">'+esc(directiveTriggerLabel(item))+' · 作用：'+esc(item.scope==='*'&&['daily','hourly'].includes(item.trigger?.kind)?'号主会话':item.scope==='*'?'全部对话':item.scope)+(item.stopWhen?' · 结束条件：'+item.stopWhen:'')+'</small></span>'+
         '<span><button class="small" data-dir-edit="'+esc(item.id)+'">编辑</button> <button class="small" data-dir-toggle="'+esc(item.id)+'">'+(item.enabled===false?'启用':'停用')+'</button> <button class="danger small" data-dir-del="'+esc(item.id)+'">删除</button></span></div>'+
-        '<p style="white-space:pre-wrap;margin:8px 0 0">'+esc(item.text||'')+'</p></div>';
+        '<p style="white-space:pre-wrap;margin:8px 0 0">'+esc(item.text||'')+'</p>'+
+        (item.occurrences||[]).map(function(run){
+          var label={approval:'等待你确认',ready:'等待合适的对话或调度',submitting:'提交状态待核对',submitted:'已提交给机器人',presented:'已带入对话',unknown:'提交结果待核对',dismissed:'已跳过'}[run.status]||run.status;
+          var attrs=' data-dir-id="'+esc(item.id)+'" data-key="'+esc(run.key)+'" data-persona="'+esc(run.personaId)+'" data-stamp="'+esc(run.stamp)+'" data-account="'+esc(run.accountId)+'" data-revision="'+esc(String(run.revision))+'"';
+          var backlog=(run.pendingEvents?.length?' · 后面还有 '+run.pendingEvents.length+' 次触发':'')+(run.overflowCount?' · 等待区已满，另有 '+Number(run.overflowCount)+' 次未入队':'');
+          return '<div class="row"><small>'+esc(label)+' · '+esc(run.key)+esc(backlog)+'</small>'+(run.status==='approval'?'<span><button data-dir-run="approve"'+attrs+'>确认这次执行</button> <button data-dir-run="dismiss"'+attrs+'>跳过这次</button></span>':'')+'</div>';
+        }).join('')+'</div>';
     }).join('')||'<p class="muted">还没有长期指令。写一条就会开始生效。</p>';
     var conflicts=(d.conflicts||[]).map(function(c){
       var a=items.filter(function(i){return i.id===c.a;})[0],b=items.filter(function(i){return i.id===c.b;})[0];
@@ -5265,15 +5437,16 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
     }).join('');
     var scopeOptions='<option value="*">全部对话</option>'+(d.chats||[]).map(function(k){return '<option value="'+esc(k)+'"'+(editing.scope===k?' selected':'')+'>'+esc(k)+'</option>';}).join('');
     return '<section class="card"><div class="section-heading"><h2>长期指令</h2><button class="small" id="dirRefresh">刷新</button></div>'+
-      '<p class="muted">生效中的指令每轮都会带上。和当前要求或彼此冲突时，她会先说明冲突，再问保留哪一条。</p>'+
+      '<p class="muted">对话规则按相关性带入。每天和间隔任务到时进入调度，全局定时任务在首位号主会话处理一次。已关闭主动消息的对象会等下次对话。</p>'+
       (conflicts?'<div class="banner">'+conflicts+'</div>':'')+rows+'</section>'+
       '<section class="card"><h2>'+(editing.id?'编辑指令':'新建指令')+'</h2>'+
       '<label class="field">名字<input id="dirName" maxlength="40" value="'+esc(editing.name||'')+'"></label>'+
       '<label class="field">内容<textarea id="dirText" rows="4" maxlength="2000" placeholder="用平时说话写清楚要做什么，什么时候不用做">'+esc(editing.text||'')+'</textarea></label>'+
       '<div class="form-two"><label class="field">作用对象<select id="dirScope">'+scopeOptions+'</select></label>'+
-      '<label class="field">触发<select id="dirKind">'+[['manual','手动'],['daily','每天'],['hourly','间隔'],['event','事件触发']].map(function(pair){return '<option value="'+pair[0]+'"'+(((editing.trigger&&editing.trigger.kind)||'manual')===pair[0]?' selected':'')+'>'+pair[1]+'</option>';}).join('')+'</select></label>'+
-      '<label class="field">时间（如 08:30 或 6h）<input id="dirTime" maxlength="20" value="'+esc((editing.trigger&&editing.trigger.time)||'')+'"></label>'+
+      '<label class="field">触发<select id="dirKind">'+[['manual','对话规则'],['daily','每天'],['hourly','间隔'],['event','收到消息包含指定文字']].map(function(pair){return '<option value="'+pair[0]+'"'+(((editing.trigger&&editing.trigger.kind)||'manual')===pair[0]?' selected':'')+'>'+pair[1]+'</option>';}).join('')+'</select></label>'+
+      '<label class="field"><span id="dirTriggerLabel">触发条件</span><input id="dirTime" maxlength="200" value="'+esc(editing.trigger?.note||editing.trigger?.time||'')+'"></label>'+
       '<label class="field">结束条件（可选）<input id="dirStop" maxlength="400" value="'+esc(editing.stopWhen||'')+'"></label></div>'+
+      '<label class="check-field"><input type="checkbox" id="dirAlways"'+(editing.always?' checked':'')+'>作为通用聊天偏好</label>'+
       '<label class="check-field"><input type="checkbox" id="dirConfirm"'+(editing.requiresConfirm?' checked':'')+'>执行前先问我一次</label>'+
       '<div class="btnrow"><button class="primary" id="dirSave">保存</button><button id="dirClear">清空表单</button></div>'+
       '<p class="muted" id="dirStatus" role="status"></p></section>';
@@ -5286,13 +5459,20 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
   }
   function bindDirectives(){
     if(!$('dirSave'))return;
+    function showTrigger(){var kind=$('dirKind').value,field=$('dirTime');field.parentElement.hidden=kind==='manual';$('dirAlways').parentElement.hidden=kind!=='manual';$('dirTriggerLabel').textContent=kind==='daily'?'每天的时刻（如 08:30）':kind==='hourly'?'触发间隔（如 6h 或 15m）':'匹配收到消息中的文字';}
+    $('dirKind').onchange=showTrigger;showTrigger();
+    document.querySelectorAll('[data-dir-run]').forEach(button=>button.onclick=async()=>{
+      button.disabled=true;
+      try{const v=await api('POST','/im-bridge/directives',{action:button.dataset.dirRun,id:button.dataset.dirId,key:button.dataset.key,personaId:button.dataset.persona,stamp:button.dataset.stamp,accountId:button.dataset.account,revision:Number(button.dataset.revision)});directiveState.items=v.directives||[];directiveState.conflicts=v.conflicts||[];renderPane();}
+      catch(error){toast(error.message);if(button.isConnected)button.disabled=false;}
+    });
     if(!directiveState.loaded)void loadDirectives();
     if($('dirRefresh'))$('dirRefresh').onclick=function(){this.disabled=true;loadDirectives().finally(()=>{if(this.isConnected)this.disabled=false;});};
     if($('dirClear'))$('dirClear').onclick=function(){directiveState.editing=null;renderPane();};
     if($('dirSave'))$('dirSave').onclick=async function(){
       this.disabled=true;
       try{
-        var directive={id:directiveState.editing&&directiveState.editing.id||'',name:$('dirName').value,text:$('dirText').value,scope:$('dirScope').value,stopWhen:$('dirStop').value,requiresConfirm:$('dirConfirm').checked,trigger:{kind:$('dirKind').value,time:$('dirTime').value}};
+        var directive={id:directiveState.editing&&directiveState.editing.id||'',name:$('dirName').value,text:$('dirText').value,scope:$('dirScope').value,stopWhen:$('dirStop').value,requiresConfirm:$('dirConfirm').checked,always:$('dirKind').value==='manual'&&$('dirAlways').checked,trigger:{kind:$('dirKind').value,time:$('dirTime').value}};
         var value=await api('POST','/im-bridge/directives',{action:'save',directive:directive});
         directiveState.items=value.directives||[];directiveState.conflicts=value.conflicts||[];directiveState.editing=null;
         ['dirName','dirText','dirStop','dirTime'].forEach(function(id){var box=$(id);if(box)box.value='';});
@@ -5344,7 +5524,12 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
   }
   async function featurePost(route,body,button) {
     if(button)button.disabled=true;
-    try{return await api('POST','/im-bridge/features/'+route,body)}catch(error){toast(error.message);return null}finally{if(button?.isConnected)button.disabled=false}
+    try{
+      // Backup routes move credentials and every chat record, so they need the
+      // token the backend hands out to this origin only.
+      if(route.startsWith('backup-')){var grant=await requestApi('GET','/im-bridge/backup-token');body=Object.assign({},body,{backupToken:grant.token});}
+      return await api('POST','/im-bridge/features/'+route,body);
+    }catch(error){toast(error.message);return null}finally{if(button?.isConnected)button.disabled=false}
   }
   function bindFeatureUI() {
     bindLearning();
@@ -5373,7 +5558,7 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
     if((el=$('bfFile')))el.onchange=function(){backupBundle=null;backupToken='';$('bfRestore').disabled=true;$('bfPreviewResult').textContent='';};
     if((el=$('bfPreview')))el.onclick=async function(){var file=$('bfFile').files[0];if(!file)return toast('请选择备份 JSON 文件');try{if(file.size>48*1024*1024)throw new Error('备份文件超过 48MB');backupBundle=JSON.parse(await file.text());var result=await featurePost('backup-preview',{bundle:backupBundle},this);if(result){backupToken=result.token;$('bfRestore').disabled=false;$('bfPreviewResult').textContent='角色 '+result.counts.personae+' 个 · 联系人 '+result.counts.contacts+' 个 · 记忆 '+result.counts.memories+' 条 · 图片 '+result.counts.assets+' 张 · 聊天文字 '+result.counts.messages+' 条。已有角色冲突 '+result.conflicts.personae+' 个，将保留现有内容。默认不恢复访问名单，只有明确勾选后才合并联系人与群白名单；号主权限不恢复。';}}catch(error){backupToken='';toast(error.message);}};
     if((el=$('bfRestore')))el.onclick=async function(){if(!backupToken||!backupBundle)return toast('请先检查备份');if(!await askConfirm('按当前勾选项合并恢复？同 ID 现有角色与记忆会保留，恢复前将保存检查点。'))return;var result=await featurePost('backup-restore',{bundle:backupBundle,token:backupToken,restorePreferences:$('bfPreferences').checked,restoreContacts:$('bfContacts').checked,restoreMessages:$('bfMessages').checked},this);backupToken='';if(result){backupBundle=null;toast('合并恢复完成，恢复前检查点已保存');await load();}else if($('bfRestore'))$('bfRestore').disabled=true;};
-    if((el=$('bfFullExport')))el.onclick=async function(){var result=await featurePost('backup-export',{fullSync:true},this);if(!result?.bundle)return;var url=URL.createObjectURL(new Blob([JSON.stringify(result.bundle,null,2)],{type:'application/json'}));var anchor=document.createElement('a');anchor.href=url;anchor.download='qq-bridge-full-sync-'+new Date().toISOString().slice(0,10)+'.json';anchor.click();setTimeout(()=>URL.revokeObjectURL(url),2000);toast('完整同步已下载，请妥善保管');};
+    if((el=$('bfFullExport')))el.onclick=async function(){var result=await featurePost('backup-export',{fullSync:true,includeSecrets:true},this);if(!result?.bundle)return;var url=URL.createObjectURL(new Blob([JSON.stringify(result.bundle,null,2)],{type:'application/json'}));var anchor=document.createElement('a');anchor.href=url;anchor.download='qq-bridge-full-sync-'+new Date().toISOString().slice(0,10)+'.json';anchor.click();setTimeout(()=>URL.revokeObjectURL(url),2000);toast('完整同步已下载，请妥善保管');};
     if((el=$('bfFullFile')))el.onchange=function(){fullBackupBundle=null;fullBackupToken='';if($('bfFullRestore'))$('bfFullRestore').disabled=true;if($('bfFullResult'))$('bfFullResult').textContent='';};
     if((el=$('bfFullPreview')))el.onclick=async function(){var file=$('bfFullFile').files[0];if(!file)return toast('请选择完整同步 JSON');try{if(file.size>48*1024*1024)throw new Error('完整同步文件超过 48MB');fullBackupBundle=JSON.parse(await file.text());var result=await featurePost('backup-preview',{bundle:fullBackupBundle},this);if(!result?.fullSync)throw new Error('这不是完整同步文件');fullBackupToken=result.token;if($('bfFullRestore'))$('bfFullRestore').disabled=false;if($('bfFullResult'))$('bfFullResult').textContent='插件版本 '+(result.pluginVersion||'未知')+' · 角色 '+result.counts.personae+' 个 · 联系人 '+result.counts.contacts+' 个 · 群 '+result.counts.groups+' 个 · 记忆范围 '+result.counts.memories+' 个 · 聊天 '+result.counts.messages+' 条 · 素材 '+result.counts.assets+' 个 · 日历文件 '+result.counts.calendarFiles+' · 学习文件 '+result.counts.learningFiles+' · 成长文件 '+result.counts.growthFiles+' · 支付秘密 '+result.counts.phoneSecrets+' 个 · DeepSeek Key '+(result.counts.deepseekKey?'有':'无')+'。'+result.warning;}catch(error){fullBackupToken='';toast(error.message);}};
     if((el=$('bfFullRestore')))el.onclick=async function(){if(!fullBackupToken||!fullBackupBundle)return toast('请先检查完整同步');if(!$('bfFullConfirm').checked)return toast('请先勾选确认覆盖');if(!await askConfirm('完整恢复会覆盖当前全部设置、密钥、聊天、记忆和素材。确定继续？'))return;var result=await featurePost('backup-restore',{bundle:fullBackupBundle,token:fullBackupToken,fullSync:true,restoreFull:true},this);fullBackupToken='';if(!result)return;fullBackupBundle=null;if($('bfFullRestore'))$('bfFullRestore').disabled=true;if($('bfFullResult'))$('bfFullResult').textContent='完整恢复完成。'+((result.notes||[]).join('；'))+'。恢复前检查点：'+(result.checkpoint||'已保存');toast('完整恢复完成，请重载插件');await load();};
@@ -5383,8 +5568,19 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
   function companionScopeSignature(){return JSON.stringify([data.settings.activeAccountId,data.settings.activePersonaId,data.settings.personae,data.settings.contactProfiles]);}
   function companionPanelKey(){return companionPanel.key||((data.settings.owners||[])[0]?'private:'+data.settings.owners[0]:(featureData?.knownChats||[])[0]||'');}
   async function refreshCompanionPanel(options){
-    if(companionPanel.busy)return;var signature=companionScopeSignature();companionPanel.signature=signature;companionPanel.busy=true;companionPanel.error='';
-    try{var r=await api('POST','/im-bridge/features/companion',{action:'snapshot',key:companionPanelKey()});if(signature===companionScopeSignature()){companionPanel.value=r;companionPanel.key=r.key;companionPanel.updatedAt=Date.now();}}catch(e){companionPanel.error=e.message;}finally{companionPanel.busy=false;if(options?.render!==false){if(tab==='overview'){updateHomeNumbers();renderOverviewIfChanged();}else if(['daily','diary','star','study','songs'].includes(tab))renderPane();}}
+    if(companionPanel.busy){
+      if(!options?.afterWrite)return;
+      await companionPanel.refreshDone;
+    }
+    var finishRefresh,signature=companionScopeSignature();
+    companionPanel.refreshDone=new Promise(resolve=>{finishRefresh=resolve;});
+    companionPanel.signature=signature;companionPanel.busy=true;companionPanel.error='';
+    try{var r=await api('POST','/im-bridge/features/companion',{action:'snapshot',key:companionPanelKey()});if(signature===companionScopeSignature()){companionPanel.value=r;companionPanel.key=r.key;companionPanel.updatedAt=Date.now();}}catch(e){companionPanel.error=e.message;}finally{
+      companionPanel.busy=false;
+      try{if(options?.render!==false){if(tab==='overview'){updateHomeNumbers();renderOverviewIfChanged();}else if(['daily','diary','star','study','songs'].includes(tab))await renderPane();}}
+      finally{finishRefresh();}
+    }
+    return !companionPanel.error;
   }
   function companionPanelToolbar(){
     if(companionPanel.signature&&companionPanel.signature!==companionScopeSignature()){companionPanel.value=null;companionPanel.key='';companionPanel.evidence=null;companionPanel.error='';}
@@ -5400,23 +5596,80 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
   function viewStudy(){
     var l=companionPanel.value?.learning||{},e=companionPanel.value?.expression||{},effects=l.effects||{},apps=(l.applications||[]),expressionApps=e.applications||[];
     var refs=e.references||[],byId=new Map(refs.map(i=>[i.id,i])),statuses={retrieved:'已取作参考',generated:'已生成',delivered:'QQ 已确认送达',silent:'没有生成文字',cancelled:'已取消'};
-    apps=apps.map(a=>({...a,sources:a.sources||[]}));
+    apps=apps.map(a=>({...a,sources:a.sources||[],feedbackOptions:a.feedbackOptions||[],materialReviews:a.materialReviews||[]}));
     expressionApps.forEach(a=>{
       var row=apps.find(b=>b.auditId===a.auditId);
-      if(!row){row={...a,sources:[]};apps.push(row);}
+      if(!row){row={...a,sources:[],feedbackOptions:[],materialReviews:[]};apps.push(row);}
+      row.feedbackOptions=row.feedbackOptions.concat(a.feedbackOptions||[]);
+      row.materialReviews=row.materialReviews.concat(a.materialReviews||[]);
+      row.replyFeedback=row.replyFeedback||a.replyFeedback;
+      row.feedback=row.feedback||a.feedback;
       row.sources=row.sources.concat(a.ids||[]);
       row.expressionNames=(a.ids||[]).map(id=>byId.has(id)?'贴吧样本 · '+byId.get(id).style:'相处中学到的表达');
-      if(!row.reply)row.reply='本轮取到的表达参考';
+      row.reply=row.reply||a.reply;
     });
     apps.sort((a,b)=>b.at-a.at);
+    function reviewControls(a){
+      if(!a.reply||!['generated','delivered'].includes(a.status))return '';
+      var options=a.feedbackOptions.map(o=>{
+        var review=a.materialReviews.find(r=>r.id===o.id&&r.scope===o.scope);
+        return '<option data-kind="'+esc(o.kind)+'" data-id="'+esc(o.id)+'" data-scope="'+esc(o.scope)+'">'+esc(o.label)+(review?(review.rating>0?'（有帮助）':'（不合适）'):'')+'</option>';
+      }).join('');
+      return '<div class="btnrow"><label>评价对象 <select data-cp-feedback-target="'+esc(a.auditId)+'"><option>这条回复</option>'+options+'</select></label><button data-cp-feedback="'+esc(a.auditId)+'" data-cp-rating="1">有帮助</button><button data-cp-feedback="'+esc(a.auditId)+'" data-cp-rating="-1">不合适</button></div>';
+    }
     var catalog='<details class="card"><summary>公开贴吧表达参考 '+refs.length+' 条</summary>'+refs.map(i=>'<article class="msg"><b>'+esc(i.situation)+'</b><p>'+esc(i.style)+'</p><p>原帖片段　“'+esc(i.excerpt)+'”<br>另例　“'+esc(i.context)+'” → “'+esc(i.example)+'”</p><small>取作参考 '+Number(i.uses||0)+' 次'+(i.suspended?' · 已暂停':'')+' · '+esc(i.evidence.map(([p,r])=>'第 '+p+' 帖第 '+r+' 条回复').join('、'))+'</small></article>').join('')+(refs.length?'<p><a href="'+esc(e.referenceSource)+'" target="_blank" rel="noreferrer">查看公开样本来源</a></p>':'')+'</details>';
-    return companionPanelToolbar()+learningNotebookMarkup(l)+catalog+'<div class="card"><h2>学习有没有用</h2><p>已存 '+(l.items||[]).length+' 条 · 召回 '+Number(effects.retrieved||0)+' 次 · 已评价 '+Number(effects.reviewed||0)+' 轮 · 暂停使用 '+Number(effects.suspended||0)+' 条</p><p class="muted">召回表示交给模型参考；生成、QQ确认送达和你的评价分别记录。纠正会关联到这次实际使用的经验。</p></div><div class="card"><h2>最近应用到的答复</h2>'+apps.slice(0,20).map(a=>'<article class="msg"><p>'+esc(a.reply||'已召回，等待答复结果')+'</p><small>'+esc(statuses[a.status]||a.status)+' · '+a.sources.length+' 条经验'+(a.expressionNames?.length?' · '+esc(a.expressionNames.join('、')):'')+(a.feedback?' · '+(a.feedback.rating>0?'有帮助':'不合适'):'')+'</small>'+(['generated','delivered'].includes(a.status)?'<div class="btnrow"><button data-cp-feedback="'+esc(a.auditId)+'" data-cp-rating="1">这次有帮助</button><button data-cp-feedback="'+esc(a.auditId)+'" data-cp-rating="-1">这次用得不对</button></div>':'')+'</article>').join('')+(!apps.length?'<p class="muted">新版开始记录具体使用结果，不把旧召回次数冒充已验证效果。</p>':'')+'</div><details class="card"><summary>已提炼的表达方法 '+Number(e.learned||0)+' 条</summary>'+(e.items||[]).slice().reverse().map(i=>'<article class="msg"><b>'+esc(i.situation)+'</b><p>'+esc(i.style)+'</p><small>召回 '+Number(i.uses||0)+' 次</small></article>').join('')+'</details><div class="btnrow"><button data-go="thoughts">管理来源与学习设置</button></div>';
+    return companionPanelToolbar()+learningNotebookMarkup(l)+catalog+'<div class="card"><h2>学习有没有用</h2><p>已存 '+(l.items||[]).length+' 条 · 召回 '+Number(effects.retrieved||0)+' 次 · 近期已评价 '+apps.filter(a=>a.replyFeedback||a.feedback||a.materialReviews.length).length+' 轮 · 暂停使用 '+Number(effects.suspended||0)+' 条</p><p class="muted">这些资料曾提供给模型参考。评价回复只记录你对这句话的看法，选择具体参考才会调整该条资料的使用权重。</p></div><div class="card"><h2>近期取过参考的回复</h2>'+apps.slice(0,20).map(a=>'<article class="msg"><p>'+esc(a.reply||(a.status==='retrieved'?'已取作参考，等待答复':'没有保存这轮的回复正文'))+'</p><small>'+esc(statuses[a.status]||a.status)+' · '+a.sources.length+' 条候选参考'+(a.expressionNames?.length?' · '+esc(a.expressionNames.join('、')):'')+(a.replyFeedback?' · 回复评价：'+(a.replyFeedback.rating>0?'有帮助':'不合适'):'')+(a.feedback?' · 旧版评价：'+(a.feedback.rating>0?'有帮助':'不合适'):'')+'</small>'+reviewControls(a)+'</article>').join('')+(!apps.length?'<p class="muted">新版开始记录具体使用结果，不把旧召回次数冒充已验证效果。</p>':'')+'</div><details class="card"><summary>已提炼的表达方法 '+Number(e.learned||0)+' 条</summary>'+(e.items||[]).slice().reverse().map(i=>'<article class="msg"><b>'+esc(i.situation)+'</b><p>'+esc(i.style)+'</p><small>召回 '+Number(i.uses||0)+' 次</small></article>').join('')+'</details><div class="btnrow"><button data-go="thoughts">管理来源与学习设置</button></div>';
   }
   function viewSongs(){return '<div data-rh-audio="sing" data-rh-library-only="true"></div>';}
   function viewApiSinging(){return '<div class="card"><p>工作流保存在这里；已完成的歌曲统一在作品库管理。</p><button data-go="songs">打开翻唱作品</button></div>';}
   function viewApiServices(){return '<div class="card"><h2>选择要配置的 API 功能</h2><p class="muted">云端服务与本地运行分开配置。每项实际使用哪个来源，由连接与搭配中的选择决定。</p><div class="form-two">'+[['model','聊天模型'],['imagegen','图片 API'],['voice','语音 API'],['apisong','唱歌 API'],['videogen','视频 API'],['services','连接与搭配']].map(function(item){return '<button data-go="'+item[0]+'">'+item[1]+'</button>';}).join('')+'</div></div>';}
   function viewMaintenance(){return '<div class="card"><h2>消息排查与手动操作</h2><p class="muted">普通聊天无需操作这些项目。消息去重、连续消息合并与断线恢复仍在后台工作。</p><div class="btnrow"><button data-go="activity">回复依据与纠错</button><button data-go="sessions">会话管理</button><button data-go="send">手动发送消息</button><button data-go="delivery">送达与失败记录</button><button data-go="logs">运行日志</button></div></div>'; }
   async function openCompanionEvidence(id){try{var r=await api('POST','/im-bridge/features/companion',{key:companionPanelKey(),action:'evidence',id});companionPanel.evidence=r.result;renderPane();$('cpEvidence')?.scrollIntoView({behavior:'smooth',block:'nearest'});}catch(e){toast(e.message);}}
+  function bindLearningFeedback(){
+    const selects=[...document.querySelectorAll('[data-cp-feedback-target]')];
+    if(!selects.length)return;
+    const scope=JSON.stringify([companionScopeSignature(),companionPanelKey()]);
+    if(companionPanel.feedbackScope!==scope){
+      companionPanel.feedbackScope=scope;companionPanel.feedbackSelections=new Map();
+    }
+    const drafts=companionPanel.feedbackSelections;
+    const visible=new Set(selects.map(select=>select.dataset.cpFeedbackTarget));
+    for(const id of drafts.keys())if(!visible.has(id))drafts.delete(id);
+    function syncBusy(){
+      const pending=companionPanel.feedbackPending;
+      document.querySelectorAll('[data-cp-feedback-target]').forEach(select=>{select.disabled=!!pending;});
+      document.querySelectorAll('[data-cp-feedback]').forEach(button=>{
+        button.disabled=!!pending;
+        button.textContent=pending?.buttonId===button.dataset.cpFeedback&&pending.rating===button.dataset.cpRating?'保存中…':(button.dataset.cpRating==='1'?'有帮助':'不合适');
+      });
+    }
+    for(const select of selects){
+      const id=select.dataset.cpFeedbackTarget,previous=drafts.get(id);
+      if(previous)select.selectedIndex=[...select.options].findIndex(o=>o.dataset.kind===previous.kind&&o.dataset.id===previous.id&&o.dataset.scope===previous.scope);
+      select.onchange=()=>{
+        const target=select.selectedOptions[0]?.dataset;
+        if(target?.kind)drafts.set(id,{kind:target.kind,id:target.id,scope:target.scope});
+        else drafts.delete(id);
+      };
+    }
+    syncBusy();
+    document.querySelectorAll('[data-cp-feedback]').forEach(b=>b.onclick=async()=>{
+      if(companionPanel.feedbackPending||!b.isConnected)return;
+      const select=b.closest('.btnrow').querySelector('[data-cp-feedback-target]');
+      const selected=select.selectedOptions[0]?.dataset;
+      if(!selected){toast('原选资料已变动，请重新选择评价对象');return;}
+      select.onchange();
+      const target=selected.kind?{kind:selected.kind,id:selected.id,scope:selected.scope}:null;
+      companionPanel.feedbackPending={buttonId:b.dataset.cpFeedback,rating:b.dataset.cpRating};
+      syncBusy();
+      try{
+        const result=await api('POST','/im-bridge/features/companion',{key:companionPanelKey(),action:'feedback',id:b.dataset.cpFeedback,rating:Number(b.dataset.cpRating),target});
+        if(!result?.ok||result.scope!==(target?'material':'reply'))throw Error('评价结果未确认，请刷新后查看');
+        const refreshed=await refreshCompanionPanel({afterWrite:true});
+        toast(refreshed===false?'评价已保存，面板刷新失败，请稍后刷新':(target?'已记录对所选资料的评价':'已记录对这条回复的评价'));
+      }catch(error){toast(error.message);}finally{companionPanel.feedbackPending=null;syncBusy();}
+    });
+  }
   function bindCompanionPanel(){
     document.querySelectorAll('[data-notebook-subject]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-notebook-row]').forEach(row=>row.hidden=b.dataset.notebookSubject!=='全部'&&row.dataset.notebookRow!==b.dataset.notebookSubject);});
 
@@ -5432,7 +5685,7 @@ import {biliTrackingMarkup,renderBiliTracking} from './bilibili-tracking.js';
     document.querySelectorAll('[data-cp-evidence]').forEach(b=>b.onclick=()=>openCompanionEvidence(b.dataset.cpEvidence));
     document.querySelectorAll('[data-cp-relation]').forEach(b=>b.onclick=()=>{var id=b.getAttribute('data-cp-relation');if(id)openCompanionEvidence(id);else toast('这条关系还没有可打开的原话');});
     if($('cpGraphSearch'))$('cpGraphSearch').oninput=function(){companionPanel.search=this.value;drawRebuiltGraph();};if($('cpGraphEvents'))$('cpGraphEvents').onchange=function(){companionPanel.showEvents=this.checked;drawRebuiltGraph();};if($('cpGraph'))drawRebuiltGraph();
-    document.querySelectorAll('[data-cp-feedback]').forEach(b=>b.onclick=async()=>{try{await api('POST','/im-bridge/features/companion',{key:companionPanelKey(),action:'feedback',id:b.dataset.cpFeedback,rating:Number(b.dataset.cpRating)});await refreshCompanionPanel();}catch(e){toast(e.message);}});
+    bindLearningFeedback();
 
   }
 
@@ -5909,7 +6162,7 @@ function mountCompanionConstellation(stage,graph,{search='',showEvents=false,onS
         body='<div class="onb-account-example"><span>你平时用的 QQ<br><b>你来发消息</b></span><span aria-hidden="true">↔</span><span>给她用的另一个 QQ<br><b>她来回消息</b></span></div><p>建议准备两个 QQ 账号。接下来登录的是<b>给她用的那个</b>，不是把你平时聊天的账号交给她。</p>'+help('只有一个 QQ 账号怎么办？','先准备另一个账号再继续，或先退出向导。向导不会替你注册账号。人设、声音和图片等收到回复后再设置。');actions=button('onbBegin','准备好了，开始配文字聊天',true)+button('onbChooseImage','我想配图片 · RunningHub')+button('onbChooseVoice','我想配语音 · BreezeBlue');
       }else if(step==='login'){
         title=connected()?'她的 QQ 已经连上了':'先登录「她的 QQ」';intro=connected()?'这一项已经有结果，不需要再扫一次码。':'点下面的蓝色按钮，我会带你找到登录按钮，并用蓝框标出来。';
-        body=connected()?'<p class="onb-status">✓ 插件报告 QQ 桥接已连接。下一步填写你自己的 QQ 号。</p>':'<p class="onb-example">到了页面，只点：<b>启动 NapCat / 扫码登录</b><br><small>NapCat 是帮她收发 QQ 消息的程序，不需要先弄懂它。</small></p>'+help('提示需要重开 DSH，怎么办？','连接页若明确提示后端版本较旧，先保存其他工作，再按页面提示重开 DSH。向导会保留步骤。不要反复点重启。');
+        body=connected()?'<p class="onb-status">✓ 插件报告 QQ 桥接已连接。下一步填写你自己的 QQ 号。</p>':'<p class="onb-example">打开连接页，点击<b>扫码登录</b>。手机确认后，如果页面出现<b>接通桥接</b>，点一下即可接入已登录的账号。</p>';
         actions=connected()?button('onbToOwner','已经连接，下一步',true):button('onbStartLogin','带我找到登录按钮',true)+button('onbReadConnection','我已经登录，检查一下');
       }else if(step==='scan'){
         title='用「她的 QQ」确认登录';intro='二维码出现后，用你打算给她使用的账号扫码，并在 QQ 里确认登录。';
@@ -5949,10 +6202,10 @@ function mountCompanionConstellation(stage,graph,{search='',showEvents=false,onS
       bind('onbNeverShow',function(){try{localStorage.setItem(ONBOARD_HIDE,'1');close();toast('以后不再自动显示，可从右上角“帮助教程”重新打开');}catch(e){message('未能保存，请检查浏览器存储权限',true);}});
       bind('onbClose',close);bind('onbBack',function(){rememberInput();step=back.pop()||'welcome';draw();});
       bind('onbBegin',function(){move('login');});bind('onbToOwner',function(){move('owner');});
-      bind('onbStartLogin',function(){guide('connection','#btnStart','点蓝框里的“启动 NapCat / 扫码登录”。出现二维码后，点这里的“做完了，继续”。','scan');});
+      bind('onbStartLogin',function(){guide('connection','#btnScan,#btnStart,#qrBox,#btnBridge','在连接页点“扫码登录”。如果已经看到二维码，可以直接扫描。','scan');});
       bind('onbReadConnection',function(){run(async function(){var result=await load();if(result===false)throw Error('连接状态没读到，请检查页面连接后重试。');if(connected())advance('owner');else message('还没有连接。先点“带我找到登录按钮”，按提示扫码并确认。');});});
       bind('onbShowQr',function(){guide('connection','#qrBox','用给她准备的 QQ 扫码，并在 QQ 中确认。二维码过期就点“换一个二维码”。');});
-      bind('onbScanCheck',function(){run(async function(){var result=await load();if(result===false)throw Error('连接状态没读到，请稍后重试。');if(connected())advance('owner');else message('还没连上。请确认已在 QQ 点过“登录/确认”，再稍等几秒重试。');});});
+      bind('onbScanCheck',function(){run(async function(){var result=await load();if(result===false)throw Error('连接状态没读到，请稍后重试。');if(connected())advance('owner');else message('请确认已在手机 QQ 登录。如果连接页显示“接通桥接”，点击后再检查。');});});
       bind('onbSaveOwner',function(){run(async function(){
         var qq=ownerDraft.trim();if(!/^[1-9]\d{4,11}$/.test(qq))throw Error('请填 5～12 位 QQ 数字号码，不是昵称或手机号。');
         var latest=await api('GET','/im-bridge/settings');

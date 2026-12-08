@@ -10,7 +10,7 @@ export function localRequirements(text='',{images=false,voiceInput=false,structu
  const speech=localSpeech||hostSinging;
  return {text:true,json:structured||/\bJSON\b/i.test(value),tools:tools||image||speech||video,externalTools:tools,vision:images,asr:voiceInput,image,speech,video,native,special,outputTokens:Math.max(0,Number(outputTokens)||0),inputTokens:inputTokens||estimateTokens(value)};
 }
-export function chooseLocalRoute(snapshot,requirements={}, {enabled=true,hostTools=true,apiComplement=false}={}){
+export function chooseLocalRoute(snapshot,requirements={}, {enabled=true,hostTools=true,apiComplement=false,optionalChatMedia=false}={}){
  const api=reason=>({target:apiComplement?'api':'unavailable',reason});
  if(!enabled)return {target:'api',reason:'已选择 API 模式'};
  if(!snapshot)return api('本地服务暂不可用');
@@ -18,13 +18,17 @@ export function chooseLocalRoute(snapshot,requirements={}, {enabled=true,hostToo
  if(snapshot.busy)return {target:'wait',reason:'本地任务排队中，空闲后继续本轮'};
  if(snapshot.status==='unavailable')return api(snapshot.reason||'本地服务暂不可用');
  const features=snapshot.features||{};
+ const optional=optionalChatMedia&&!apiComplement?['image','speech','video'].filter(kind=>requirements[kind]):[];
+ const unavailableMedia=optional.filter(kind=>features[kind]?.supported!==true||requirements.tools&&features.tools?.supported!==true);
  for(const key of ['text','json','tools','vision','asr','image','speech','video','native','special']){
   if(!requirements[key])continue;
+  if(optional.includes(key)||key==='tools'&&optional.length&&!requirements.externalTools&&!requirements.native&&!requirements.special)continue;
   const entry=features[key];if(entry?.supported!==true)return api(entry?.reason||'本地能力尚未验证：'+key);
  }
  if(requirements.externalTools&&!hostTools)return api('当前对象未开放本地设备工具，沿用宿主权限流程');
  if(requirements.inputTokens>Math.max(512,(snapshot.contextWindow||4096)-(snapshot.maxOutputTokens||512)-256))return api('本轮必要输入超出本地容量');
  if(requirements.outputTokens>(snapshot.maxOutputTokens||512))return api('本轮所需输出长度超出本地配置');
+ if(unavailableMedia.length)return {target:'local',reason:'本地聊天可用，部分媒体输出尚未就绪',unavailableMedia};
  return {target:'local',reason:'本轮所需能力已通过本地检查'};
 }
 

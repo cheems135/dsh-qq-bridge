@@ -42,7 +42,7 @@ export function contextLimitFeedback(error) {
 }
 
 function sectionKind(section) {
-  if(['persona','memory','instruction','repetition','observation'].includes(section.kind))return section.kind;
+  if(['persona','identity','memory','instruction','repetition','observation'].includes(section.kind))return section.kind;
   if(/^【本地对话可参考的已有记忆及来源】/.test(section.text))return 'memory';
   if(/^【本轮图片|^本轮图片|^本轮收到图片/.test(section.text))return 'observation';
   if(/^【本轮内容优先】/.test(section.text))return 'repetition';
@@ -74,7 +74,15 @@ export function optimizeLocalContext(source,{window=4096,maxTokens=512,protocol=
   const originalUser=source.originalUser??source.user;
   let user=source.user,protocolText=protocol;
   const seen=new Set();let deduplicated=0;
-  const sections=(source.systemSections||[{text:source.system}]).map(section=>({...section,kind:sectionKind(section),text:section.text.split(/\n\s*\n/).filter(part=>{const key=part.trim();if(seen.has(key)){deduplicated++;return false;}seen.add(key);return true;}).join('\n\n')}));
+  const inputSections=source.systemSections||[{text:source.system}];
+  // If the same paragraph was saved in an older prompt, keep the copy from
+  // the current recipient binding. A persona excerpt can be dropped below.
+  const identityParts=new Set(inputSections.filter(section=>section.kind==='identity').flatMap(section=>section.text.split(/\n\s*\n/).map(part=>part.trim())));
+  const sections=inputSections.map(section=>({...section,kind:sectionKind(section),text:section.text.split(/\n\s*\n/).filter(part=>{
+    const key=part.trim();
+    if(seen.has(key)||(section.kind!=='identity'&&identityParts.has(key))){deduplicated++;return false;}
+    seen.add(key);return true;
+  }).join('\n\n')}));
   const system=()=>sections.map(section=>section.text).filter(Boolean).join('\n\n');
   const cost=()=>estimateTokens(system())+estimateTokens(user)+estimateTokens(protocolText)+32;
   const changed=new Set();

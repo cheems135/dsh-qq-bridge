@@ -1,5 +1,3 @@
-import {createResidenceFeedback} from '../residence-feedback.js';
-const quietResidence=createResidenceFeedback({readJson:()=>null});
 import {initiativeConversationHint} from '../operation-context.js';
 import {interestHint} from '../website-reading.js';
 import test from 'node:test';import assert from 'node:assert/strict';
@@ -12,7 +10,7 @@ import vm from 'node:vm';
 test('diagnostic questions use only redacted issues owned by this account, private chat and persona',()=>{
  const source=readFileSync(new URL('../index.js',import.meta.url),'utf8');
  const helperStart=source.indexOf('  function recentEventsHint(');
- const helperEnd=source.indexOf("  {const web=ctx.get('webServer');",helperStart);
+ const helperEnd=source.indexOf("  {const web=bridgeWebServer();",helperStart);
  const question=source.indexOf('    const diagnosticQuestion=',source.indexOf('  function enrichConversation('));
  const end=source.indexOf('    const groupReceipts=',question);
  assert.ok(helperStart>=0&&helperEnd>helperStart&&question>=0&&end>question);
@@ -48,7 +46,7 @@ test('diagnostic questions use only redacted issues owned by this account, priva
 test('actual API proactive reply receives protected execution facts after planning',async()=>{
  const source=readFileSync(new URL('../index.js',import.meta.url),'utf8');let received;
  const chat={key:'private:1',kind:'private',isOwner:true,sessionId:'session',lifeOnly:true,turns:new Map()};
- const sandbox={interactionHint:()=>'',residenceParts:(chat,options)=>quietResidence.parts({accountId:"a",personaId:"p",key:chat.key},options),chat,isDesktop:true,conversationExecutionGrounding,randomUUID:()=> 'id',stopped:false,accountPaused:false,
+ const sandbox={interactionHint:()=>'',chat,isDesktop:true,conversationExecutionGrounding,randomUUID:()=> 'id',stopped:false,accountPaused:false,
   autonomousStandby:()=>false,proactiveCheck:()=>'',recordsAllowed:()=>true,autonomyAllowed:()=>true,privateInitiativeAllowed:()=>true,pausedConversation:()=>false,
   featureProfile:()=>({}),keepSessionAlive:async()=>true,autonomyState:()=>({counts:{chats:0}}),saveState:()=>{},pinApprovalPolicy:async()=>{},installAgentContext:()=>true,
   settings:{activeAccountId:'a',localChat:{enabled:false},owners:['1'],realism:{enabled:true},mood:{}},featureState:{invocations:[],generation:0},activePersona:()=>({id:'p'}),lifeExecution:null,
@@ -62,11 +60,25 @@ test('actual API proactive reply receives protected execution facts after planni
  assert.equal(await sandbox.nudge(chat,'想和对方分享音乐','autonomy'),true);
  assert.ok(received.content.some(part=>part.text?.includes('贝斯在鼓前面进了半拍')));
  const text=received.content.map(p=>p.text||'').join('\n');assert.doesNotMatch(text,/音乐分享与语音合成是不同操作/);assert.match(text,/没调用不是失败/);assert.match(text,/想和对方分享音乐/);assert.match(text,/当前运行在电脑/);assert.match(text,/由你自己推进/);
+ // A new page can start with her own message before any ordinary reply.
+ sandbox.installAgentContext=()=>false;sandbox.personaPreamble=new Map([['session','虚构角色卡原文']]);
+ sandbox.initiativeHint=()=>'';sandbox.companionSettings=()=>({});
+ const acceptedHost=sandbox.ctx;
+ sandbox.ctx={get:()=>({get:()=>({followup:async()=>({accepted:false})})})};
+ chat.proactivePending=false;chat.pendingTurns=[];
+ assert.equal(await sandbox.nudge(chat,'想和对方分享音乐','autonomy'),false);
+ assert.equal(sandbox.personaPreamble.get(chat.sessionId),'虚构角色卡原文');
+ sandbox.ctx=acceptedHost;
+ for(const expectedCopies of [1,0]){
+   chat.proactivePending=false;chat.pendingTurns=[];
+   assert.equal(await sandbox.nudge(chat,'想和对方分享音乐','autonomy'),true);
+   assert.equal(received.content.filter(p=>p.text?.includes('虚构角色卡原文')).length,expectedCopies);
+ }
 });
 test('media planning cannot replace user words with an invented reply',()=>{
  const intent=selectMediaIntent('你准备听啥呢',{form:'voice',confidence:.85,reason:'声音适合表达',request:'我就听你安排，你想听什么呀'});
- assert.equal(intent.request,'你准备听啥呢');assert.deepEqual(intent.kinds,['voice']);const hint=mediaIntentHint(intent);assert.match(hint,/建议，不是对方明确要求/);assert.doesNotMatch(hint,/我就听你安排/);
- const explicit=selectMediaIntent('发语音跟我说晚安');assert.match(mediaIntentHint(explicit),/明确邀请/);
+ assert.equal(intent.request,'你准备听啥呢');assert.deepEqual(intent.kinds,[]);assert.deepEqual(intent.suggestedKinds,['voice']);assert.equal(mediaIntentHint(intent),'');
+ const explicit=selectMediaIntent('发语音跟我说晚安');assert.match(mediaIntentHint(explicit),/想用语音时/);
 });
 
 test('reply facts retain scoped outcomes and never treat absence or an old failure as an outage',()=>{

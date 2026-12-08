@@ -101,6 +101,40 @@ test('full originals are chunked, verified and searchable, and duplicate preserv
  const storage=store(),hub=createMemoryHub({storage,allowed:()=>true,now:()=>clock}),meta={accountId:'a',key:'private:12345',personaId:'p',personaVersion:'v'},text='原始长对话'.repeat(5500);
  assert(hub.preserve(meta,[{dir:'in',time:clock,messageId:'long',text}],'old'));const count=storage.files.size;assert(count>=3);assert(hub.preserve(meta,[{dir:'in',time:clock,messageId:'long',text}],'old'));assert.equal(storage.files.size,count);assert.equal(hub.snapshot(meta).pending,0);hub.close();
 });
+test('an original stored under an older persona card is adopted for the current card instead of blocking retirement',()=>{
+ const storage=store(),meta={accountId:'a',key:'private:12345',personaId:'p',personaVersion:'v2'},hub=createMemoryHub({storage,allowed:()=>true,now:()=>clock});
+ const entries=[{dir:'in',time:clock,messageId:'m1',text:'第一句原话'},{dir:'out',delivery:'sent',time:clock+1,messageId:'m2',text:'第二句原话'}];
+ assert(hub.preserve(meta,entries,'old'));assert.equal(hub.recent(meta).length,2);
+ for(const [f,row] of storage.files)if(f.startsWith('source-'))storage.files.set(f,{...row,personaVersion:'v1'});
+ hub.reload();assert.equal(hub.recent(meta).length,0,'the old card version hides the originals');
+ assert(hub.preserve(meta,entries,'old'));assert.equal(hub.recent(meta).length,2);
+ for(const [f,row] of storage.files)if(f.startsWith('source-'))assert.equal(row.personaVersion,'v2',f);
+ hub.close();
+});
+test('an outgoing row that was never delivered is skipped instead of failing the readback',()=>{
+ const storage=store(),meta={accountId:'a',key:'private:12345',personaId:'p',personaVersion:'v'},hub=createMemoryHub({storage,allowed:()=>true,now:()=>clock});
+ assert(hub.preserve(meta,[{dir:'in',time:clock,messageId:'m1',text:'发出去的那句'},{dir:'out',time:clock+1,messageId:'m2',text:'没发出去的那句'},{dir:'out',delivery:'failed',time:clock+2,messageId:'m3',text:'发送失败的那句'}],'old'));
+ assert.deepEqual([...storage.files.values()].filter(r=>r.scope).map(r=>r.text),['发出去的那句']);
+ hub.close();
+});
+test('another version of the same message key is filed under its own id instead of blocking retirement',()=>{
+ const storage=store(),meta={accountId:'a',key:'private:12345',personaId:'p',personaVersion:'v'},hub=createMemoryHub({storage,allowed:()=>true,now:()=>clock});
+ assert(hub.preserve(meta,[{dir:'in',time:clock,messageId:'m1',text:'原话'}],'old'));
+ hub.reload();
+ assert(hub.preserve(meta,[{dir:'in',time:clock,messageId:'m1',text:'原话，后来又补了一段'}],'old'));
+ assert.deepEqual([...storage.files.values()].filter(r=>r.scope).map(r=>r.text).sort(),['原话','原话，后来又补了一段'].sort());
+ const count=storage.files.size;
+ assert(hub.preserve(meta,[{dir:'in',time:clock,messageId:'m1',text:'原话，后来又补了一段'}],'old'),'the second version stays idempotent');
+ assert.equal(storage.files.size,count);hub.close();
+});
+test('another persona under the same original id still blocks retirement',()=>{
+ const storage=store(),meta={accountId:'a',key:'private:12345',personaId:'p',personaVersion:'v'},hub=createMemoryHub({storage,allowed:()=>true,now:()=>clock});
+ hub.preserve(meta,[{dir:'in',time:clock,messageId:'m1',text:'原话'}],'old');
+ for(const [f,row] of storage.files)if(f.startsWith('source-'))storage.files.set(f,{...row,personaId:'q'});
+ hub.reload();
+ assert.throws(()=>hub.preserve(meta,[{dir:'in',time:clock,messageId:'m1',text:'原话'}],'old'),/原话记忆读回失败/);
+ hub.close();
+});
 test('billing purpose follows the actual operation rather than unrelated words later in the prompt',()=>{
  assert.equal(modelPurpose('【表达形式判断】结合情绪和日程选择'),'选择文字或媒体表达');assert.equal(modelPurpose('【任务事实核对】核对日程；\n【个人记忆整理】保存来源'),'整理或检索记忆');assert.equal(modelPurpose('【一天一篇的私人日记】参考日程'),'撰写私人日记');assert.equal(modelPurpose('【对话记忆接续摘要】整理记忆'),'整理上下文接续摘要');
 });

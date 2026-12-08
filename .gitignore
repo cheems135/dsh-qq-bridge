@@ -34,3 +34,4 @@ D:/
 # Machine-local overrides are preserved on upgrade, never distributed.
 tools/media-runtime-local.json
 assets/recent-memes.local.json
+assets/voice-habits.local.json

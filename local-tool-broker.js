@@ -91,7 +91,7 @@ export async function runWithHostTools({baseUrl,messages,tools={},signal,turnCon
             if(!Object.hasOwn(tools,job.name))throw Error('本轮没有这个工具');
             const execute=()=>tools[job.name].execute(job.arguments,{signal:controller.signal});
             result=await (guardTool?guardTool(job.name,job.arguments,execute):execute());
-          }catch(error){result={ok:false,error:String(error?.message||error).slice(0,1000)};}
+          }catch(error){result={ok:false,error:String(error?.message||error).slice(0,1000),...(error?.deliveryUnknown||error?.phase==='unknown'?{deliveryUnknown:true}:{})};}
           if(!controller.signal.aborted)await call('/v1/local/tools/result',{session:auth,callId:job.id,result});
         }
       }

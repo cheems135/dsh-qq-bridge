@@ -8,9 +8,12 @@ import * as project from '../project-loop.js';
 import * as rhythm from '../relationship-rhythm.js';
 import * as observation from '../agency-observation.js';
 import {randomUUID} from 'node:crypto';
+import {naturalPersonaText,personaDecisionPrompt} from '../dialogue-persona.js';
 import {initiativeGrounding} from '../initiative-grounding.js';
 import {createLifeMemory} from '../life-memory.js';
 import {createLifeExecution} from '../life-execution.js';
+import {incomingLedgerRows} from '../incoming-batch.js';
+import {signatureGate} from '../social-pacing.js';
 
 // Exercise the installed host functions; all services/model/output operations
 // are mocked. No live settings, conversations, credentials or endpoints read.
@@ -21,7 +24,8 @@ const tickCode=extract('  async function admitPrivateInterest(', '  /** Names of
 const localTickCode=extract('  async function runLocalInitiativeTick(', '  async function startLocalAutonomousTurn(');
 const localContextCode=extract('  function localInitiativeContext(', '  async function runLocalInitiativeTick(');
 const helpers=extract('  function interactionFor(', '  function currentPersonaMood(');
-const reflection=extract('  async function reflectOnTurn(', '  // Optional self-chosen expression marker');
+const liveInput=extract('  function acceptedLiveInput(', '  function captureDirectiveEvent(');
+const reflection=extract('  async function reflectOnTurn(', '  // Defensive stripper only:');
 const now=Date.now(),key='private:12345';
 const input=(id,at=now-600000)=>({accountId:'a',personaId:'p',chat:key,dir:'in',messageId:String(id),time:at,text:'想研究构图中的留白'});
 const privateMarker='MOCK_PRIVATE_FAMILY_DETAIL_43';
@@ -45,8 +49,8 @@ function tickHarness({action='explore',decision,config:patch={},jobs=[],scene=nu
     activePersona:()=>({id:'p',name:'测试角色'}),featureProfile:()=>({proactive:true}),phoneLastStatus:{connected:false},phoneInitiativeState:()=>({count:0}),
     lifeExecution:{resting:()=>false,evidenceJobs:()=>jobs,syncState:async()=>{calls.sync++;}},
     lifeMemory:{lifeScene:()=>scene,ensureLife:async()=>{calls.ensureLife=(calls.ensureLife||0)+1;},chooseActivity:(_role,patch,from)=>{calls.activities.push({patch,from});return {activity:patch.activity,goal:patch.goal,intent:patch.intent};}},
-    websiteReader:{candidates:()=>[],hint:()=>'',followInterest:async()=>{calls.reading++;return {read:true};}},learningMeta:()=>({accountId:'a',personaId:'p',key}),privateReadingInterest:()=>null,
-    signatureAvailable:()=>true,groupOpen:()=>false,proactiveCheck:()=>'',initiativeCadenceGate:()=>({ok:true,key,lastIncoming:now-600000}),moodFollowupReady:()=>false,
+    websiteReader:{candidates:()=>[],hint:()=>'',followInterest:async()=>{calls.reading++;return {read:true};}},learningMeta:()=>({accountId:'a',personaId:'p',key}),privateReadingInterest:()=>null,mind:null,
+    signatureAvailable:()=>true,signatureGate,groupOpen:()=>false,proactiveCheck:()=>'',initiativeCadenceGate:()=>({ok:true,key,lastIncoming:now-600000}),moodFollowupReady:()=>false,
     interactionFor:()=>bundle,retainInteraction:(...args)=>{calls.retained.push(args);return true;},
     panelOperationKey:()=>key,groupTranscriptLines:()=>'',personaContextIdentity:()=> 'p:v1',operationContext:()=>[],operationContextStamp:()=>contextStamp,
     walletNoticeFor:()=>null,personaCardText:()=>({name:'测试角色',text:'喜欢画画'}),personaPromptText:()=> '喜欢画画',
@@ -148,10 +152,63 @@ function helperHarness(){
   const settings={activeAccountId:'a',owners:['12345'],memory:{enabled:true}},featureState={floors:{},outbox:[],companionSoul:{}};
   const messages=[input('1',Date.now()-1000)],memories={},souls=new Map();let epoch='e1',saves=0,paused=false;
   const deps={...interaction,...project,...rhythm,...observation,randomUUID,settings,featureState,messages,memories,stopped:false,accountPaused:false,recordsAllowed:()=>true,activePersona:()=>({id:'p'}),calendarRole:()=>({meta:{accountId:'a',personaId:'p'}}),lifeExecution:{evidenceJobs:()=>[]},soulContext:()=>epoch,soulFor:k=>{const id=k+':'+settings.activeAccountId+':'+epoch;if(!souls.has(id))souls.set(id,{});return souls.get(id);},saveFeatures:()=>{saves++;}};
-  const host=bind(helpers,'({interactionFor,interactionHint,retainInteraction})',deps);
+  Object.assign(deps,{incomingLedgerRows,recentWithdrawals:new Set(),withdrawalKey:(account,chat,id)=>JSON.stringify([account,chat,String(id)]),messageHistory:{isWithdrawn:()=>false}});
+  const host=bind(liveInput+helpers,'({interactionFor,interactionHint,retainInteraction})',deps);
   return {...host,deps,settings,featureState,messages,memories,get saves(){return saves;},setEpoch:value=>epoch=value};
 }
 const simpleAssessment={reaction:{sourceIds:['in:1'],appraisal:'仍有疑问',feeling:'好奇',expectation:'找到构图差异',next:'比较两种草图',status:'open'}};
+
+function returningContact(){
+  const h=helperHarness();
+  const reply={...input('10',now-3000),dir:'out',delivery:'sent',text:'我想选蓝色那把。'};
+  h.messages.splice(0,h.messages.length,reply);
+  const received={post_type:'message',message_type:'private',user_id:'12345',self_id:'54321',
+    message_id:'11',_bridgeReceivedAt:now-1000,message:[{type:'text',data:{text:'我喜欢红的。'}}]};
+  const snapshot=payload=>h.interactionFor(key,{now,received:payload}).snapshot;
+  return {h,reply,received,snapshot};
+}
+
+test('native reply sees the current incoming message before the ledger commit',()=>{
+  const {h,reply,received,snapshot}=returningContact();
+  const before=structuredClone(h.messages);
+  assert.equal(snapshot().pending.messages,1);
+  const current=snapshot(received);
+  assert.equal(current.pending.messages,0);
+  assert.equal(current.returned,true);
+  assert.equal(current.allFacts.find(f=>f.id==='in:11').text,'我喜欢红的。');
+  assert.deepEqual(h.messages,before);
+  h.messages.push({...reply,messageId:'12',time:now-500});
+  assert.equal(snapshot(received).pending.messages,1);
+});
+
+test('a batch keeps original times and already logged incoming messages count once',()=>{
+  const {h,received,snapshot}=returningContact();
+  const first={speakerId:'12345',messageId:'11',time:now-4000,userText:'第一条'};
+  const second={speakerId:'12345',messageId:'12',time:now-3500,userText:'第二条'};
+  h.messages.push({...input('11',first.time),userText:first.userText});
+  const batch={...received,_bridgeReceivedIds:['11','12'],_bridgeLedgerRows:[first,second]};
+  const before=structuredClone(h.messages);
+  const previous=snapshot(batch);
+  assert.equal(previous.pending.messages,1);
+  assert.deepEqual(previous.allFacts.filter(f=>f.kind==='incoming').map(f=>[f.at,f.text]),
+    [[first.time,first.userText],[second.time,second.userText]]);
+  assert.equal(snapshot({...batch,_bridgeLedgerRows:[first,{...second,time:now-1000}]}).pending.messages,0);
+  assert.deepEqual(h.messages,before);
+});
+
+test('synthetic, foreign and withdrawn inputs cannot clear a private pending send',()=>{
+  const {h,received,snapshot}=returningContact();
+  for(const fields of [{_sleepReview:true},{_bridgePoke:{}},{_bridgeApiTaskDone:true},
+    {user_id:'98765'},{self_id:received.user_id},{post_type:'notice'},{message_id:'synthetic'},{_bridgeWithdrawn:true}]){
+    assert.equal(snapshot({...received,...fields}).pending.messages,1,JSON.stringify(fields));
+  }
+  const recall=h.deps.withdrawalKey('a',key,received.message_id);
+  h.deps.recentWithdrawals.add(recall);
+  assert.equal(snapshot(received).pending.messages,1);
+  h.deps.recentWithdrawals.delete(recall);
+  h.deps.messageHistory.isWithdrawn=row=>row.chat===key&&row.messageId===received.message_id;
+  assert.equal(snapshot(received).pending.messages,1);
+});
 
 test('real host interaction helper isolates public/group/disabled memory and account epochs',()=>{
   const h=helperHarness();assert.equal(h.interactionFor('group:12345'),null);const first=h.interactionFor(key);assert.ok(first.snapshot);h.settings.memory.enabled=false;assert.equal(h.interactionFor(key),null);h.settings.memory.enabled=true;h.setEpoch('e2');assert.equal(h.retainInteraction(key,simpleAssessment,first),false);h.settings.activeAccountId='b';assert.equal(h.retainInteraction(key,simpleAssessment,first),false);assert.equal(h.saves,0);
@@ -195,7 +252,7 @@ test('real host retain prevents a late assessment from overwriting an already ne
 
 test('API reflection stores the grounded decision when its own reply is accepted during the model call',async()=>{
   const h=helperHarness(),soul=h.deps.soulFor(key);soul.mood={score:65,dims:{},turns:3,timeline:[]};
-  const deps={...h.deps,interactionFor:h.interactionFor,retainInteraction:h.retainInteraction,auditById:()=>null,learningMemory:null,conversationScope:()=> 'scope',shouldJudgeMood:()=>true,settings:{...h.settings,mood:{enabled:false}},activePersona:k=>({id:k==='companion:desktop'?'other':'p',name:'角色',prompt:''}),readPresetPrompt:()=>'',isDesktop:false,INTERACTION_ASSESSMENT_RULE:interaction.INTERACTION_ASSESSMENT_RULE,effectiveModel:()=> 'mock',askModel:async()=>{
+  const deps={...h.deps,interactionFor:h.interactionFor,retainInteraction:h.retainInteraction,auditById:()=>null,learningMemory:null,conversationScope:()=> 'scope',shouldJudgeMood:()=>true,settings:{...h.settings,mood:{enabled:false}},activePersona:k=>({id:k==='companion:desktop'?'other':'p',name:'角色',prompt:''}),personaPromptText:()=> 'fixture persona',isDesktop:false,INTERACTION_ASSESSMENT_RULE:interaction.INTERACTION_ASSESSMENT_RULE,effectiveModel:()=> 'mock',askModel:async()=>{
     h.featureState.outbox.push({accountId:'a',personaId:'p',chat:key,id:'reply',messageId:'40',status:'sent',at:Date.now()-1,segments:[{type:'text',data:{text:'我想试试构图'}}]});
     return JSON.stringify({interactionAssessment:simpleAssessment});
   }};
@@ -208,10 +265,10 @@ test('actual decision parser carries optional appraisal even for none without cr
 
 // The reflection's API/local paths must share the validation hook; the local
 // inference may supply optional metadata when no literal quote calls for mood.
-function reflectHarness({local=false,judge=false}={}){
+function reflectHarness({local=false,judge=false,overrides={}}={}){
   const soul={mood:{score:65,dims:{},turns:1,timeline:[]}},calls={ask:0,retain:0};
-  const deps={...project,recordsAllowed:()=>true,auditById:()=>null,learningMemory:null,conversationScope:()=> 'scope',featureState:{generation:1},soulFor:()=>soul,shouldJudgeMood:()=>judge,interactionFor:()=>({snapshot:{facts:[]},state:{}}),saveFeatures:()=>{},settings:{activeAccountId:'a',mood:{enabled:false}},activePersona:k=>({id:k==='companion:desktop'?'other':'p',name:'角色',prompt:''}),readPresetPrompt:()=>'',isDesktop:false,INTERACTION_ASSESSMENT_RULE:interaction.INTERACTION_ASSESSMENT_RULE,effectiveModel:()=> 'mock',askModel:async()=>{calls.ask++;return JSON.stringify({interactionAssessment:simpleAssessment});},stopped:false,accountPaused:false,retainInteraction:()=>{calls.retain++;return true;}};
-  const run=bind(reflection,'reflectOnTurn',deps);return {run,calls,meta:{kind:'user',local,localAnalysis:{interactionAssessment:simpleAssessment},at:Date.now()}};
+  const deps={...project,recordsAllowed:()=>true,auditById:()=>null,learningMemory:null,conversationScope:()=> 'scope',featureState:{generation:1},soulFor:()=>soul,shouldJudgeMood:()=>judge,interactionFor:()=>({snapshot:{facts:[]},state:{}}),saveFeatures:()=>{},settings:{activeAccountId:'a',mood:{enabled:false}},activePersona:k=>({id:k==='companion:desktop'?'other':'p',name:'角色',prompt:''}),personaPromptText:()=> 'fixture persona',isDesktop:false,INTERACTION_ASSESSMENT_RULE:interaction.INTERACTION_ASSESSMENT_RULE,effectiveModel:()=> 'mock',askModel:async()=>{calls.ask++;return JSON.stringify({interactionAssessment:simpleAssessment});},stopped:false,accountPaused:false,retainInteraction:()=>{calls.retain++;return true;}};
+  const run=bind(reflection,'reflectOnTurn',{...deps,...overrides});return {run,calls,soul,meta:{kind:'user',local,localAnalysis:{interactionAssessment:simpleAssessment},at:Date.now()}};
 }
 test('local reflection can retain optional state with literal mood classification disabled',async()=>{
   const h=reflectHarness({local:true});await h.run({key},'比较两种构图','想先试试',h.meta);assert.equal(h.calls.retain,1);assert.equal(h.calls.ask,0);
@@ -266,4 +323,50 @@ test('actual local host dispatches private interest through the shared life admi
 });
 test('actual local host quiet assessment callback revalidates scoped facts before storing',async()=>{
   const h=localContextHarness();await h.tick();const c=h.context();h.callbacks.assess({context:c,assessment:simpleAssessment});assert.equal(h.calls.retain.length,1);h.bundle.snapshot.signature='other-facts';h.callbacks.assess({context:c,assessment:simpleAssessment});assert.equal(h.calls.retain.length,1);
+});
+
+test('API reflection uses the same full private persona as dialogue once, before the JSON task',async()=>{
+  const settings={basePersona:'旧船票。'.repeat(280)+'基础末行',presetPrompts:{p:'覆盖层原文'},personae:[{id:'p'}]};
+  const assemble=bind(extract('  function personaCardText(', '  function activePersona('),'personaPromptText',
+    {settings,naturalPersonaText,personaDecisionPrompt,readPresetPrompt:()=>'',DEFAULT_BASE_PERSONA:''});
+  const actor=key=>key==='private:other'?{id:'q',name:'他人',prompt:'其他人的角色卡',growthHint:'其他人的私密成长'}:
+    key==='companion:desktop'?{id:'desk'}:{id:'p',name:'甲',prompt:'手写卡原文',growthHint:'当前私聊的成长'};
+  const requests=[];
+  const h=reflectHarness({judge:true,overrides:{activePersona:actor,personaPromptText:assemble,
+    askModel:async(system,input)=>{requests.push({system,input});return '{}';}}});
+  await h.run({key},'这次我真喜欢','我也想再听一遍。',h.meta);
+  assert.equal(requests.length,1);
+  const [{system,input}]=requests;
+  assert.ok(system.startsWith(assemble(actor(key))+'\n'));
+  for(const marker of ['覆盖层原文','手写卡原文','当前私聊的成长']){
+    assert.equal((system+input).split(marker).length,2);
+  }
+  assert.doesNotMatch(system+input,/基础末行|其他人的角色卡|其他人的私密成长/);
+  assert.equal(JSON.parse(input).reply,'我也想再听一遍。');
+  assert.equal(JSON.parse(input).persona,undefined);
+});
+
+test('same-id persona edits discard both a late successful reflection and a late service error',async()=>{
+  for(const fail of [false,true]){
+    let card='first card',calls=0;
+    const h=reflectHarness({judge:true,overrides:{personaPromptText:()=>card,askModel:async()=>{
+      calls++;card='edited card';
+      if(fail)throw Error('late service error');
+      return JSON.stringify({interactionAssessment:simpleAssessment});
+    }}});
+    await h.run({key},'之前那句话','回应',h.meta);
+    assert.equal(calls,1);
+    assert.equal(h.calls.retain,0);
+    assert.equal(h.soul.lastAnalysis.state,'cancelled');
+  }
+});
+
+test('a reflection from a different chat or an older version is rejected before learning or inference',async()=>{
+  for(const origin of [{chat:'private:another',personaVersion:'current'},{chat:key,personaVersion:'old'}]){
+    let learned=0;
+    const h=reflectHarness({judge:true,overrides:{auditById:()=>({...origin,accountId:'a',persona:'p'}),personaContextIdentity:()=> 'current',
+      learningMemory:{observe(){learned++;}}}});
+    await h.run({key},'仅原对话可见','旧回复',h.meta);
+    assert.equal(learned,0);assert.equal(h.calls.ask,0);assert.equal(h.calls.retain,0);
+  }
 });
